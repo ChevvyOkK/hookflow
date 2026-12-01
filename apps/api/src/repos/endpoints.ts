@@ -84,7 +84,10 @@ export async function updateEndpoint(
         rate_limit   = CASE WHEN $6::boolean THEN $7 ELSE e.rate_limit END,
         disabled_at  = CASE WHEN $8::boolean IS NULL THEN e.disabled_at
                             WHEN $8::boolean THEN COALESCE(e.disabled_at, now())
-                            ELSE NULL END
+                            ELSE NULL END,
+        -- Re-enabling forgives the failure streak that caused the auto-disable.
+        consecutive_failures = CASE WHEN $8::boolean IS FALSE THEN 0 ELSE e.consecutive_failures END,
+        first_failure_at     = CASE WHEN $8::boolean IS FALSE THEN NULL ELSE e.first_failure_at END
        FROM applications a
       WHERE a.id = e.app_id AND a.org_id = $1 AND a.id = $2 AND e.id = $3
       RETURNING ${COLUMNS}`,

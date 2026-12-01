@@ -14,6 +14,7 @@ import { runHealthChecks } from './health.js';
 import { apiKeyRoutes } from './routes/apiKeys.js';
 import { authRoutes } from './routes/auth.js';
 import { appRoutes } from './routes/apps.js';
+import { deliveryRoutes } from './routes/deliveries.js';
 import { endpointRoutes } from './routes/endpoints.js';
 import { eventTypeRoutes } from './routes/eventTypes.js';
 import { memberRoutes } from './routes/members.js';
@@ -71,6 +72,7 @@ export function buildApp({ logger, checks, healthTimeoutMs, ctx }: AppOptions) {
     endpointRoutes(scope, ctx);
     eventTypeRoutes(scope, ctx);
     messageRoutes(scope, ctx);
+    deliveryRoutes(scope, ctx);
   });
 
   return app;

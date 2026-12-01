@@ -5,6 +5,7 @@ const valid = {
   DATABASE_URL: 'postgres://u:p@localhost:5432/db',
   REDIS_URL: 'redis://localhost:6379',
   RABBITMQ_URL: 'amqp://guest:guest@localhost:5672',
+  ENCRYPTION_KEY: Buffer.alloc(32).toString('base64'),
 };
 
 describe('api loadConfig', () => {
@@ -26,7 +27,7 @@ describe('api loadConfig', () => {
     } catch (e) {
       message = (e as Error).message;
     }
-    for (const name of ['PORT', 'DATABASE_URL', 'REDIS_URL', 'RABBITMQ_URL']) {
+    for (const name of ['PORT', 'DATABASE_URL', 'REDIS_URL', 'RABBITMQ_URL', 'ENCRYPTION_KEY']) {
       expect(message).toContain(name);
     }
   });

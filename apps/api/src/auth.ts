@@ -14,6 +14,8 @@ export interface Ctx {
   hasher: PasswordHasher;
   sessionTtlMs: number;
   cookieSecure: boolean;
+  /** AES-256 key for endpoint signing secrets at rest. */
+  encryptionKey: Buffer;
 }
 
 export type Principal =

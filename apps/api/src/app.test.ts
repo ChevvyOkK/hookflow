@@ -17,6 +17,7 @@ function app(checks: Checks) {
     hasher: undefined,
     sessionTtlMs: 1000,
     cookieSecure: false,
+    encryptionKey: Buffer.alloc(32),
   } as unknown as Ctx;
   return buildApp({ logger: pino({ level: 'silent' }), checks, healthTimeoutMs: 100, ctx });
 }

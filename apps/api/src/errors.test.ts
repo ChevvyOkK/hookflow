@@ -10,6 +10,7 @@ const ctx = {
   hasher: undefined,
   sessionTtlMs: 1000,
   cookieSecure: false,
+  encryptionKey: Buffer.alloc(32),
 } as unknown as Ctx;
 const app = buildApp({
   logger: pino({ level: 'silent' }),

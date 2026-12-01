@@ -8,6 +8,8 @@ const schema = z.object({
   DATABASE_URL: z.string().url(),
   REDIS_URL: z.string().url(),
   RABBITMQ_URL: z.string().url(),
+  // 32 random bytes in base64: openssl rand -base64 32
+  ENCRYPTION_KEY: z.string().min(1),
   HEALTH_TIMEOUT_MS: z.coerce.number().int().min(100).max(30_000).default(2000),
   SESSION_TTL_HOURS: z.coerce
     .number()

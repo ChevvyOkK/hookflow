@@ -1,3 +1,4 @@
+import { parseEncryptionKey } from '@hookflow/core';
 import { pino } from 'pino';
 import { buildApp } from './app.js';
 import { createDependencies } from './checks.js';
@@ -21,6 +22,7 @@ async function main(): Promise<void> {
       hasher: createPasswordHasher(),
       sessionTtlMs: config.SESSION_TTL_HOURS * 3_600_000,
       cookieSecure: config.COOKIE_SECURE,
+      encryptionKey: parseEncryptionKey(config.ENCRYPTION_KEY),
     },
   });
 

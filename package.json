@@ -19,10 +19,12 @@
     "test": "vitest run",
     "test:integration": "vitest run -c vitest.integration.config.mts",
     "migrate:up": "npm run migrate:up -w @hookflow/db",
-    "migrate:down": "npm run migrate:down -w @hookflow/db"
+    "migrate:down": "npm run migrate:down -w @hookflow/db",
+    "test:e2e": "playwright test"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.65.2",
     "@types/amqplib": "^0.10.8",
     "@types/node": "^26.6.11",
     "@types/pg": "^8.23.1",

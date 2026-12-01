@@ -1,0 +1,12 @@
+{
+  "name": "@hookflow/db",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "migrate:up": "node-pg-migrate -m migrations -j sql up",
+    "migrate:down": "node-pg-migrate -m migrations -j sql down 1000"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
+  }
+}

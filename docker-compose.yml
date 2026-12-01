@@ -1,0 +1,93 @@
+x-app: &app
+  build: .
+  restart: unless-stopped
+  environment: &app-env
+    LOG_LEVEL: ${LOG_LEVEL:-info}
+    DATABASE_URL: postgres://${POSTGRES_USER:-hookflow}:${POSTGRES_PASSWORD:-hookflow}@postgres:5432/${POSTGRES_DB:-hookflow}
+    REDIS_URL: redis://redis:6379
+    RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-hookflow}:${RABBITMQ_DEFAULT_PASS:-hookflow}@rabbitmq:5672
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-hookflow}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hookflow}
+      POSTGRES_DB: ${POSTGRES_DB:-hookflow}
+    ports: ['5432:5432']
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-hookflow} -d ${POSTGRES_DB:-hookflow}']
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7
+    ports: ['6379:6379']
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-hookflow}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-hookflow}
+    ports: ['5672:5672', '15672:15672']
+    volumes: [rabbitmqdata:/var/lib/rabbitmq]
+    healthcheck:
+      test: ['CMD', 'rabbitmq-diagnostics', '-q', 'ping']
+      interval: 5s
+      timeout: 10s
+      retries: 20
+
+  migrate:
+    <<: *app
+    restart: 'no'
+    command: ['npm', 'run', 'migrate:up']
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    <<: *app
+    command: ['npm', 'run', 'start', '-w', '@hookflow/api']
+    ports: ['3000:3000']
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  worker:
+    <<: *app
+    command: ['npm', 'run', 'start', '-w', '@hookflow/worker']
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+
+  dashboard:
+    <<: *app
+    command: ['npm', 'run', 'start', '-w', '@hookflow/dashboard']
+    environment:
+      <<: *app-env
+      API_URL: http://api:3000
+      PORT: '3000'
+      HOSTNAME: 0.0.0.0
+    ports: ['3001:3000']
+    depends_on:
+      api: { condition: service_healthy }
+
+volumes:
+  pgdata:
+  rabbitmqdata:

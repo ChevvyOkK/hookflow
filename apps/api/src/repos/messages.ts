@@ -104,11 +104,12 @@ export async function listMessages(
 ): Promise<MessageRow[]> {
   const { rows } = await db.query<MessageRow>(
     `SELECT ${COLUMNS},
-            COALESCE((SELECT CASE
+            (SELECT CASE
+                        WHEN count(*) = 0 THEN 'none'
                         WHEN bool_or(d.status = 'failed') THEN 'failed'
                         WHEN bool_or(d.status = 'pending') THEN 'pending'
                         ELSE 'succeeded' END
-                        FROM deliveries d WHERE d.message_id = m.id), 'none') AS delivery_status
+                        FROM deliveries d WHERE d.message_id = m.id) AS delivery_status
        FROM messages m JOIN applications a ON a.id = m.app_id
       WHERE a.org_id = $1 AND a.id = $2
         AND ($3::text IS NULL OR m.event_type = $3)

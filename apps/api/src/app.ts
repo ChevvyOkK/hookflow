@@ -17,6 +17,7 @@ import { appRoutes } from './routes/apps.js';
 import { deliveryRoutes } from './routes/deliveries.js';
 import { endpointRoutes } from './routes/endpoints.js';
 import { eventTypeRoutes } from './routes/eventTypes.js';
+import { statsRoutes } from './routes/stats.js';
 import { memberRoutes } from './routes/members.js';
 import { messageRoutes } from './routes/messages.js';
 
@@ -73,6 +74,7 @@ export function buildApp({ logger, checks, healthTimeoutMs, ctx }: AppOptions) {
     eventTypeRoutes(scope, ctx);
     messageRoutes(scope, ctx);
     deliveryRoutes(scope, ctx);
+    statsRoutes(scope, ctx);
   });
 
   return app;

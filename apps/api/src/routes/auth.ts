@@ -1,9 +1,9 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
-import { SESSION_COOKIE, authenticated, principalOf, type Ctx } from '../auth.js';
+import { SESSION_COOKIE, authenticated, guard, principalOf, type Ctx } from '../auth.js';
 import { isUniqueViolation, withTx } from '../db.js';
-import { conflict, forbidden, unauthorized } from '../errors.js';
+import { conflict, forbidden, notFound, unauthorized } from '../errors.js';
 import {
   createOrganization,
   createSession,
@@ -116,6 +116,90 @@ export function authRoutes(app: FastifyInstance, ctx: Ctx): void {
       if (cookie) await deleteSession(ctx.pool, sha256(cookie));
       reply.clearCookie(SESSION_COOKIE, { path: '/' });
       return reply.code(204).send();
+    },
+  );
+
+  r.get(
+    '/v1/auth/orgs',
+    {
+      preHandler: guard(ctx, 'read', { sessionOnly: true }),
+      schema: {
+        tags: ['auth'],
+        summary: 'Organizations of the signed-in user; `current` marks the active one',
+        security: [{ cookieAuth: [] as string[] }] as Array<Record<string, string[]>>,
+      },
+    },
+    async (req) => {
+      const p = principalOf(req);
+      if (p.kind !== 'session') throw unauthorized();
+      const orgs = await listOrganizationsOfUser(ctx.pool, p.userId);
+      return { data: orgs.map((o) => ({ ...o, current: o.id === p.orgId })) };
+    },
+  );
+
+  r.post(
+    '/v1/auth/orgs',
+    {
+      preHandler: guard(ctx, 'read', { sessionOnly: true }),
+      schema: {
+        tags: ['auth'],
+        summary: 'Create another organization owned by the signed-in user and switch to it',
+        security: [{ cookieAuth: [] as string[] }] as Array<Record<string, string[]>>,
+        body: z.object({ name: z.string().trim().min(1).max(200) }),
+        response: { 201: sessionResponse },
+      },
+    },
+    async (req, reply) => {
+      const p = principalOf(req);
+      if (p.kind !== 'session') throw unauthorized();
+      const { token, hash } = generateSessionToken();
+      const org = await withTx(ctx.pool, async (tx) => {
+        const created = await createOrganization(tx, req.body.name);
+        await addMember(tx, created.id, p.userId, 'owner');
+        await createSession(tx, hash, p.userId, created.id, ctx.sessionTtlMs);
+        await recordAudit(tx, created.id, p.userId, 'org.created', `org:${created.id}`);
+        return created;
+      });
+      const old = req.cookies[SESSION_COOKIE];
+      if (old) await deleteSession(ctx.pool, sha256(old));
+      setSessionCookie(reply, token);
+      const user = await findUserById(ctx.pool, p.userId);
+      return reply
+        .code(201)
+        .send({ user: { id: p.userId, email: user?.email ?? '' }, org, role: 'owner' as const });
+    },
+  );
+
+  r.post(
+    '/v1/auth/switch-org',
+    {
+      preHandler: guard(ctx, 'read', { sessionOnly: true }),
+      schema: {
+        tags: ['auth'],
+        summary: 'Move the session to another organization the user belongs to',
+        security: [{ cookieAuth: [] as string[] }] as Array<Record<string, string[]>>,
+        body: z.object({ orgId: z.uuid() }),
+        response: { 200: sessionResponse },
+      },
+    },
+    async (req, reply) => {
+      const p = principalOf(req);
+      if (p.kind !== 'session') throw unauthorized();
+      const orgs = await listOrganizationsOfUser(ctx.pool, p.userId);
+      const chosen = orgs.find((o) => o.id === req.body.orgId);
+      // Same answer for "no such organization" and "not yours": do not reveal which ones exist.
+      if (!chosen) throw notFound('organization');
+      const { token, hash } = generateSessionToken();
+      await createSession(ctx.pool, hash, p.userId, chosen.id, ctx.sessionTtlMs);
+      const old = req.cookies[SESSION_COOKIE];
+      if (old) await deleteSession(ctx.pool, sha256(old));
+      setSessionCookie(reply, token);
+      const user = await findUserById(ctx.pool, p.userId);
+      return {
+        user: { id: p.userId, email: user?.email ?? '' },
+        org: { id: chosen.id, name: chosen.name },
+        role: chosen.role,
+      };
     },
   );
 

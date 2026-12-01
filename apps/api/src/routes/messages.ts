@@ -38,6 +38,12 @@ const deliveryDto = z.object({
   next_attempt_at: z.string().nullable(),
 });
 
+const listItemDto = messageDto.extend({
+  delivery_status: z
+    .enum(['none', 'pending', 'succeeded', 'failed'])
+    .describe('Worst delivery status: failed > pending > succeeded; none without deliveries'),
+});
+
 const toDto = (m: MessageRow): z.infer<typeof messageDto> => ({
   id: m.id,
   app_id: m.app_id,
@@ -145,7 +151,7 @@ export function messageRoutes(app: FastifyInstance, ctx: Ctx): void {
           event_type: z.string().max(128).optional(),
         }),
         response: {
-          200: z.object({ data: z.array(messageDto), next_cursor: z.string().nullable() }),
+          200: z.object({ data: z.array(listItemDto), next_cursor: z.string().nullable() }),
         },
       },
     },
@@ -161,7 +167,12 @@ export function messageRoutes(app: FastifyInstance, ctx: Ctx): void {
         req.query.limit,
         c ? { ts: String(c[0]), id: String(c[1]) } : undefined,
       );
-      return toPage(rows, req.query.limit, toDto, (m) => encodeCursor([m.cursor_ts, m.id]));
+      return toPage(
+        rows,
+        req.query.limit,
+        (m) => ({ ...toDto(m), delivery_status: m.delivery_status ?? 'none' }),
+        (m) => encodeCursor([m.cursor_ts, m.id]),
+      );
     },
   );
 

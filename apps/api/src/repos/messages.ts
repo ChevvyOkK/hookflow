@@ -8,6 +8,8 @@ export interface MessageRow {
   idempotency_key: string | null;
   created_at: Date;
   cursor_ts: string;
+  /** Only set by listMessages: worst delivery status of the message ('none' without deliveries). */
+  delivery_status?: 'none' | 'pending' | 'succeeded' | 'failed';
 }
 
 const COLUMNS =
@@ -101,7 +103,13 @@ export async function listMessages(
   after?: { ts: string; id: string },
 ): Promise<MessageRow[]> {
   const { rows } = await db.query<MessageRow>(
-    `SELECT ${COLUMNS} FROM messages m JOIN applications a ON a.id = m.app_id
+    `SELECT ${COLUMNS},
+            COALESCE((SELECT CASE
+                        WHEN bool_or(d.status = 'failed') THEN 'failed'
+                        WHEN bool_or(d.status = 'pending') THEN 'pending'
+                        ELSE 'succeeded' END
+                        FROM deliveries d WHERE d.message_id = m.id), 'none') AS delivery_status
+       FROM messages m JOIN applications a ON a.id = m.app_id
       WHERE a.org_id = $1 AND a.id = $2
         AND ($3::text IS NULL OR m.event_type = $3)
         AND ($4::text IS NULL OR EXISTS (

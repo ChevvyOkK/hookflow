@@ -1,14 +1,26 @@
-import { AmqpPublisher, declareTopology, runRelay } from '@hookflow/core';
+import {
+  AmqpPublisher,
+  DELIVERY_QUEUE,
+  declareTopology,
+  parseEncryptionKey,
+  runRelay,
+} from '@hookflow/core';
 import amqp from 'amqplib';
 import pg from 'pg';
 import { pino } from 'pino';
 import { loadConfig } from './config.js';
+import { startConsumer } from './consumer.js';
+import { processDelivery } from './delivery.js';
 
 async function main(): Promise<void> {
   const config = loadConfig();
   const logger = pino({ level: config.LOG_LEVEL, base: { service: 'worker' } });
+  const encryptionKey = parseEncryptionKey(config.ENCRYPTION_KEY);
 
-  const pool = new pg.Pool({ connectionString: config.DATABASE_URL, max: 5 });
+  const pool = new pg.Pool({
+    connectionString: config.DATABASE_URL,
+    max: config.DELIVERY_CONCURRENCY + 5,
+  });
   await pool.query('SELECT 1');
   logger.info('postgres connected');
 
@@ -17,10 +29,26 @@ async function main(): Promise<void> {
   const topology = await declareTopology(channel);
   logger.info({ queues: topology.queues.map((q) => q.name) }, 'rabbitmq topology declared');
 
-  // The outbox relay: publishes rows the API committed, with publisher confirms, until shutdown.
+  // One confirming publisher for everything the worker publishes: outbox relay, retries, dead letters.
   const publisher = new AmqpPublisher(config.RABBITMQ_URL);
+
   const stopRelay = new AbortController();
   const relay = runRelay({ pool, publisher, logger }, stopRelay.signal);
+
+  const deps = {
+    pool,
+    publisher,
+    encryptionKey,
+    timeoutMs: config.DELIVERY_TIMEOUT_MS,
+    autoDisableThreshold: config.AUTO_DISABLE_THRESHOLD,
+  };
+  const consumer = await startConsumer(
+    channel,
+    DELIVERY_QUEUE,
+    config.DELIVERY_CONCURRENCY,
+    (deliveryId) => processDelivery(deps, deliveryId),
+    logger,
+  );
 
   let stopping = false;
   const shutdown = async (signal: string): Promise<void> => {
@@ -28,6 +56,8 @@ async function main(): Promise<void> {
     stopping = true;
     logger.info({ signal }, 'shutting down');
     try {
+      // Stop taking work, let in-flight deliveries finish and ack, then close everything.
+      await consumer.stop();
       stopRelay.abort();
       await relay;
       await publisher.close();
@@ -45,12 +75,13 @@ async function main(): Promise<void> {
 
   connection.on('close', () => {
     if (stopping) return;
+    // Unacked messages return to the queue by themselves; the supervisor restarts the process.
     logger.error('rabbitmq connection lost');
     process.exit(1);
   });
   connection.on('error', (err: unknown) => logger.error({ err }, 'rabbitmq connection error'));
 
-  logger.info('worker ready (outbox relay running; delivery logic arrives in M4)');
+  logger.info('worker ready (outbox relay and delivery consumer running)');
 }
 
 main().catch((err: unknown) => {

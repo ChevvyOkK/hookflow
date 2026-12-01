@@ -71,6 +71,9 @@ jobs:
       - name: Integration tests (schema, queue topology, roles, tenant isolation, outbox)
         run: npm run test:integration
 
+      - name: Remove test data so the smoke-test worker below does not deliver it to the internet
+        run: psql "$DATABASE_URL" -c "TRUNCATE messages CASCADE"
+
       - name: Start api and hit /healthz
         run: |
           node apps/api/dist/main.js > api.log 2>&1 &

@@ -14,14 +14,16 @@ export type TestApp = ReturnType<typeof buildApp>;
 export interface TestEnv {
   app: TestApp;
   pool: pg.Pool;
+  encryptionKey: Buffer;
   close(): Promise<void>;
 }
 
 /** The real API on a real Postgres pool, driven through fastify's inject (no network port). */
 export async function startApi(): Promise<TestEnv> {
   const pool = new pg.Pool({ connectionString: databaseUrl, max: 20 });
+  const encryptionKey = Buffer.alloc(32, 7);
   const app = buildApp({
-    logger: pino({ level: 'silent' }),
+    logger: pino({ level: process.env.TEST_LOG_LEVEL ?? 'silent' }),
     checks: {
       postgres: async () => undefined,
       redis: async () => undefined,
@@ -34,12 +36,14 @@ export async function startApi(): Promise<TestEnv> {
       hasher: createPasswordHasher({ memoryCost: 1024, timeCost: 2, parallelism: 1 }),
       sessionTtlMs: 3_600_000,
       cookieSecure: false,
+      encryptionKey,
     },
   });
   await app.ready();
   return {
     app,
     pool,
+    encryptionKey,
     async close() {
       await app.close();
       await pool.end();
@@ -152,4 +156,67 @@ export async function createApiKey(
   if (res.status !== 201)
     throw new Error(`create key failed: ${res.status} ${JSON.stringify(res.body)}`);
   return res.body;
+}
+
+export async function createApplication(
+  app: TestApp,
+  cookie: string,
+  name = 'Acme Corp',
+  uid?: string,
+) {
+  const res = await call(app, { method: 'POST', url: '/v1/apps', cookie, body: { name, uid } });
+  if (res.status !== 201)
+    throw new Error(`create app failed: ${res.status} ${JSON.stringify(res.body)}`);
+  return res.body as { id: string; uid: string; name: string };
+}
+
+export async function createEndpointFor(
+  app: TestApp,
+  cookie: string,
+  appRef: string,
+  url = 'https://example.com/hook',
+  eventFilter: string[] = [],
+) {
+  const res = await call(app, {
+    method: 'POST',
+    url: `/v1/apps/${appRef}/endpoints`,
+    cookie,
+    body: { url, event_filter: eventFilter },
+  });
+  if (res.status !== 201)
+    throw new Error(`create endpoint failed: ${res.status} ${JSON.stringify(res.body)}`);
+  return res.body as { id: string; secret: string; url: string };
+}
+
+export async function registerEventType(
+  app: TestApp,
+  cookie: string,
+  name: string,
+  schema: object = {},
+) {
+  const res = await call(app, {
+    method: 'POST',
+    url: '/v1/event-types',
+    cookie,
+    body: { name, schema },
+  });
+  if (res.status !== 201)
+    throw new Error(`create event type failed: ${res.status} ${JSON.stringify(res.body)}`);
+}
+
+export async function sendMessage(
+  app: TestApp,
+  cookie: string,
+  appRef: string,
+  eventType: string,
+  payload: object = { hello: 'world' },
+  idempotencyKey?: string,
+) {
+  return call(app, {
+    method: 'POST',
+    url: `/v1/apps/${appRef}/messages`,
+    cookie,
+    body: { event_type: eventType, payload },
+    headers: idempotencyKey ? { 'idempotency-key': idempotencyKey } : undefined,
+  });
 }

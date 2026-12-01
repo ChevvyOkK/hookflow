@@ -105,7 +105,12 @@ jobs:
       - name: Check api and dashboard
         run: |
           curl -fsS http://127.0.0.1:3000/healthz
-          curl -fsS http://127.0.0.1:3001/ | grep -q "ok"
+          # The dashboard has no healthcheck, so give Next.js a moment to start listening.
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:3001/ > dashboard.html && break
+            sleep 2
+          done
+          grep -q "ok" dashboard.html
       - name: Show logs on failure
         if: failure()
         run: docker compose logs --tail 60

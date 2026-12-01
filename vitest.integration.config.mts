@@ -5,5 +5,7 @@ export default defineConfig({
   test: {
     include: ['test/**/*.int.test.ts'],
     testTimeout: 20_000,
+    // Files share one database and one broker; running them one at a time keeps assertions about global state honest.
+    fileParallelism: false,
   },
 });

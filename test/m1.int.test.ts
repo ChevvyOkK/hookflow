@@ -1,12 +1,7 @@
 import amqp from 'amqplib';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import {
-  DEAD_QUEUE,
-  DELIVERY_QUEUE,
-  buildTopology,
-  declareTopology,
-} from '../apps/worker/src/topology.js';
+import { DEAD_QUEUE, DELIVERY_QUEUE, buildTopology, declareTopology } from '@hookflow/core';
 
 // Requires migrations to be applied already (CI runs `npm run migrate:up` first).
 const databaseUrl = process.env.DATABASE_URL ?? '';

@@ -4,6 +4,7 @@ x-app: &app
   environment: &app-env
     LOG_LEVEL: ${LOG_LEVEL:-info}
     DATABASE_URL: postgres://${POSTGRES_USER:-hookflow}:${POSTGRES_PASSWORD:-hookflow}@postgres:5432/${POSTGRES_DB:-hookflow}
+    ENCRYPTION_KEY: ${ENCRYPTION_KEY:-MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=}
     REDIS_URL: redis://redis:6379
     RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-hookflow}:${RABBITMQ_DEFAULT_PASS:-hookflow}@rabbitmq:5672
 

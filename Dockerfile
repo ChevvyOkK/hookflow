@@ -8,6 +8,8 @@ COPY apps/api/package.json apps/api/
 COPY apps/worker/package.json apps/worker/
 COPY apps/dashboard/package.json apps/dashboard/
 COPY packages/db/package.json packages/db/
+COPY packages/core/package.json packages/core/
+COPY packages/sdk/package.json packages/sdk/
 RUN npm ci
 
 COPY . .

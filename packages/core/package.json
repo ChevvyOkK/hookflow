@@ -1,0 +1,24 @@
+{
+  "name": "@hookflow/core",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Code shared by api and worker: queue topology, outbox relay, secret encryption, retry schedule",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@hookflow/sdk": "*",
+    "amqplib": "^2.4.3",
+    "pg": "^8.23.1"
+  }
+}

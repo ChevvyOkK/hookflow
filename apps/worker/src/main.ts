@@ -1,8 +1,8 @@
+import { AmqpPublisher, declareTopology, runRelay } from '@hookflow/core';
 import amqp from 'amqplib';
 import pg from 'pg';
 import { pino } from 'pino';
 import { loadConfig } from './config.js';
-import { declareTopology } from './topology.js';
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -17,12 +17,20 @@ async function main(): Promise<void> {
   const topology = await declareTopology(channel);
   logger.info({ queues: topology.queues.map((q) => q.name) }, 'rabbitmq topology declared');
 
+  // The outbox relay: publishes rows the API committed, with publisher confirms, until shutdown.
+  const publisher = new AmqpPublisher(config.RABBITMQ_URL);
+  const stopRelay = new AbortController();
+  const relay = runRelay({ pool, publisher, logger }, stopRelay.signal);
+
   let stopping = false;
   const shutdown = async (signal: string): Promise<void> => {
     if (stopping) return;
     stopping = true;
     logger.info({ signal }, 'shutting down');
     try {
+      stopRelay.abort();
+      await relay;
+      await publisher.close();
       await channel.close();
       await connection.close();
       await pool.end();
@@ -42,7 +50,7 @@ async function main(): Promise<void> {
   });
   connection.on('error', (err: unknown) => logger.error({ err }, 'rabbitmq connection error'));
 
-  logger.info('worker ready (no delivery logic yet: milestone M4)');
+  logger.info('worker ready (outbox relay running; delivery logic arrives in M4)');
 }
 
 main().catch((err: unknown) => {

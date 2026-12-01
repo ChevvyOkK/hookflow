@@ -10,6 +10,8 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@hookflow/core": "*",
+    "@hookflow/sdk": "*",
     "amqplib": "^2.4.3",
     "pg": "^8.23.1",
     "pino": "^10.4.0",

@@ -28,6 +28,7 @@ jobs:
       DATABASE_URL: postgres://hookflow:hookflow@localhost:5432/hookflow
       REDIS_URL: redis://localhost:6379
       RABBITMQ_URL: amqp://hookflow:hookflow@localhost:5672
+      ENCRYPTION_KEY: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
     services:
       postgres:
         image: postgres:17
@@ -67,7 +68,7 @@ jobs:
           test "$(psql "$DATABASE_URL" -tAc "select count(*) from information_schema.tables where table_schema='public' and table_name not like 'pgmigrations'")" = "0"
           npm run migrate:up
 
-      - name: Integration tests (schema constraints, queue topology, TTL + DLX)
+      - name: Integration tests (schema, queue topology, roles, tenant isolation, outbox)
         run: npm run test:integration
 
       - name: Start api and hit /healthz

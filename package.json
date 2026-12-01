@@ -11,7 +11,7 @@
     "packages/*"
   ],
   "scripts": {
-    "build": "npm run build --workspaces --if-present",
+    "build": "npm run build -w @hookflow/sdk && npm run build -w @hookflow/core && npm run build -w @hookflow/api -w @hookflow/worker -w @hookflow/dashboard",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

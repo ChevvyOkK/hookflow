@@ -1,0 +1,113 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  checks:
+    name: Lint, format, typecheck, unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm run typecheck
+      - run: npm test
+
+  integration:
+    name: Integration (Postgres, Redis, RabbitMQ)
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgres://hookflow:hookflow@localhost:5432/hookflow
+      REDIS_URL: redis://localhost:6379
+      RABBITMQ_URL: amqp://hookflow:hookflow@localhost:5672
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: hookflow
+          POSTGRES_PASSWORD: hookflow
+          POSTGRES_DB: hookflow
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U hookflow" --health-interval 3s --health-timeout 3s --health-retries 20
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 3s --health-timeout 3s --health-retries 20
+      rabbitmq:
+        image: rabbitmq:3.13-management
+        env:
+          RABBITMQ_DEFAULT_USER: hookflow
+          RABBITMQ_DEFAULT_PASS: hookflow
+        ports: ['5672:5672', '15672:15672']
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping" --health-interval 5s --health-timeout 10s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+
+      - name: Migrations up, down, up again
+        run: |
+          npm run migrate:up
+          npm run migrate:down
+          test "$(psql "$DATABASE_URL" -tAc "select count(*) from information_schema.tables where table_schema='public' and table_name not like 'pgmigrations'")" = "0"
+          npm run migrate:up
+
+      - name: Integration tests (schema constraints, queue topology, TTL + DLX)
+        run: npm run test:integration
+
+      - name: Start api and hit /healthz
+        run: |
+          node apps/api/dist/main.js > api.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:3000/healthz > healthz.json && break
+            sleep 1
+          done
+          cat healthz.json
+          grep -q '"status":"ok"' healthz.json
+
+      - name: Worker connects, declares topology and exits 0 on SIGTERM
+        run: |
+          node apps/worker/dist/main.js > worker.log 2>&1 &
+          WORKER_PID=$!
+          for i in $(seq 1 30); do grep -q 'worker ready' worker.log && break; sleep 1; done
+          grep -q 'worker ready' worker.log
+          kill -TERM $WORKER_PID
+          wait $WORKER_PID
+          cat worker.log
+          grep -q 'shutting down' worker.log
+
+      - name: Show logs on failure
+        if: failure()
+        run: tail -n 50 api.log worker.log || true
+
+  compose:
+    name: docker compose up
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cp .env.example .env
+      - run: docker compose up -d --build --wait --wait-timeout 300
+      - name: Check api and dashboard
+        run: |
+          curl -fsS http://127.0.0.1:3000/healthz
+          curl -fsS http://127.0.0.1:3001/ | grep -q "ok"
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose logs --tail 60
+      - run: docker compose down -v
+        if: always()

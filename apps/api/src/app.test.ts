@@ -1,6 +1,7 @@
 import { pino } from 'pino';
 import { describe, expect, it } from 'vitest';
 import { buildApp } from './app.js';
+import type { Ctx } from './auth.js';
 import type { Checks } from './health.js';
 
 const up = async (): Promise<void> => undefined;
@@ -10,7 +11,14 @@ const down = async (): Promise<void> => {
 const hang = (): Promise<void> => new Promise(() => undefined);
 
 function app(checks: Checks) {
-  return buildApp({ logger: pino({ level: 'silent' }), checks, healthTimeoutMs: 100 });
+  // Routes that need the database are covered by the integration tests; /healthz and error shape need no pool.
+  const ctx = {
+    pool: undefined,
+    hasher: undefined,
+    sessionTtlMs: 1000,
+    cookieSecure: false,
+  } as unknown as Ctx;
+  return buildApp({ logger: pino({ level: 'silent' }), checks, healthTimeoutMs: 100, ctx });
 }
 
 describe('GET /healthz', () => {

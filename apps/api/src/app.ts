@@ -1,20 +1,68 @@
-import Fastify from 'fastify';
+import cookie from '@fastify/cookie';
+import swagger from '@fastify/swagger';
+import Fastify, { type FastifyBaseLogger } from 'fastify';
+import {
+  jsonSchemaTransform,
+  serializerCompiler,
+  validatorCompiler,
+} from 'fastify-type-provider-zod';
 import type { Logger } from 'pino';
+import type { Ctx } from './auth.js';
+import { registerProblemHandlers } from './errors.js';
 import type { Checks } from './health.js';
 import { runHealthChecks } from './health.js';
+import { apiKeyRoutes } from './routes/apiKeys.js';
+import { authRoutes } from './routes/auth.js';
+import { memberRoutes } from './routes/members.js';
 
 export interface AppOptions {
   logger: Logger;
   checks: Checks;
   healthTimeoutMs: number;
+  ctx: Ctx;
 }
 
-export function buildApp({ logger, checks, healthTimeoutMs }: AppOptions) {
-  const app = Fastify({ loggerInstance: logger });
+export function buildApp({ logger, checks, healthTimeoutMs, ctx }: AppOptions) {
+  const app = Fastify({ loggerInstance: logger as FastifyBaseLogger, bodyLimit: 512 * 1024 });
+  app.setValidatorCompiler(validatorCompiler);
+  app.setSerializerCompiler(serializerCompiler);
+  registerProblemHandlers(app);
 
-  app.get('/healthz', async (_req, reply) => {
+  void app.register(cookie);
+  void app.register(swagger, {
+    openapi: {
+      openapi: '3.1.0',
+      info: {
+        title: 'HookFlow API',
+        version: '0.1.0',
+        description:
+          'Reliable webhook delivery. Errors use RFC 9457 problem details (application/problem+json).',
+      },
+      components: {
+        securitySchemes: {
+          bearerAuth: {
+            type: 'http',
+            scheme: 'bearer',
+            description: 'API key: hfk_<prefix>_<secret>',
+          },
+          cookieAuth: { type: 'apiKey', in: 'cookie', name: 'hf_session' },
+        },
+      },
+    },
+    transform: jsonSchemaTransform,
+  });
+
+  app.get('/healthz', { schema: { hide: true } }, async (_req, reply) => {
     const report = await runHealthChecks(checks, healthTimeoutMs);
     return reply.code(report.status === 'ok' ? 200 : 503).send(report);
+  });
+  app.get('/openapi.json', { schema: { hide: true } }, async () => app.swagger());
+
+  // Routes live in their own plugin scope so they load after swagger and are visible to its onRoute hook.
+  void app.register(async (scope) => {
+    authRoutes(scope, ctx);
+    memberRoutes(scope, ctx);
+    apiKeyRoutes(scope, ctx);
   });
 
   return app;

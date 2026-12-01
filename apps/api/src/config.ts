@@ -9,6 +9,17 @@ const schema = z.object({
   REDIS_URL: z.string().url(),
   RABBITMQ_URL: z.string().url(),
   HEALTH_TIMEOUT_MS: z.coerce.number().int().min(100).max(30_000).default(2000),
+  SESSION_TTL_HOURS: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(24 * 90)
+    .default(24 * 7),
+  // Set to true when the API is served over HTTPS so browsers only send the session cookie on secure connections.
+  COOKIE_SECURE: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
 });
 
 export type Config = z.infer<typeof schema>;

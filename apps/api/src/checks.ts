@@ -5,13 +5,14 @@ import type { Config } from './config.js';
 import type { Checks } from './health.js';
 
 export interface Dependencies {
+  pool: pg.Pool;
   checks: Checks;
   close(): Promise<void>;
 }
 
 /** Real dependency probes. Pool and Redis client are long-lived; AMQP is probed with a short-lived connection. */
 export function createDependencies(config: Config): Dependencies {
-  const pool = new pg.Pool({ connectionString: config.DATABASE_URL, max: 5 });
+  const pool = new pg.Pool({ connectionString: config.DATABASE_URL, max: 10 });
   const redis = new Redis(config.REDIS_URL, {
     lazyConnect: true,
     maxRetriesPerRequest: 1,
@@ -21,6 +22,7 @@ export function createDependencies(config: Config): Dependencies {
   redis.on('error', () => undefined);
 
   return {
+    pool,
     checks: {
       postgres: async () => {
         await pool.query('SELECT 1');

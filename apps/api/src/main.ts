@@ -2,6 +2,7 @@ import { pino } from 'pino';
 import { buildApp } from './app.js';
 import { createDependencies } from './checks.js';
 import { loadConfig } from './config.js';
+import { createPasswordHasher } from './security/passwords.js';
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -15,6 +16,12 @@ async function main(): Promise<void> {
     logger,
     checks: deps.checks,
     healthTimeoutMs: config.HEALTH_TIMEOUT_MS,
+    ctx: {
+      pool: deps.pool,
+      hasher: createPasswordHasher(),
+      sessionTtlMs: config.SESSION_TTL_HOURS * 3_600_000,
+      cookieSecure: config.COOKIE_SECURE,
+    },
   });
 
   const shutdown = async (signal: string): Promise<void> => {

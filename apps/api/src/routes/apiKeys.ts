@@ -96,10 +96,14 @@ export function apiKeyRoutes(app: FastifyInstance, ctx: Ctx): void {
     },
     async (req, reply) => {
       const p = principalOf(req);
-      await withTx(ctx.pool, async (tx) => {
-        if (!(await revokeApiKey(tx, p.orgId, req.params.id))) throw notFound('API key');
+      const prefix = await withTx(ctx.pool, async (tx) => {
+        const revoked = await revokeApiKey(tx, p.orgId, req.params.id);
+        if (!revoked) throw notFound('API key');
         await recordAudit(tx, p.orgId, p.actorId, 'api_key.revoked', `api_key:${req.params.id}`);
+        return revoked;
       });
+      // After COMMIT: until the tombstone is written a cached copy could still authenticate for up to its TTL.
+      await ctx.keyCache?.markRevoked(prefix);
       return reply.code(204).send();
     },
   );

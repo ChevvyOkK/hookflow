@@ -1,7 +1,14 @@
 import type { FastifyReply, FastifyRequest, preHandlerAsyncHookHandler } from 'fastify';
+import type { SsrfGuard } from '@hookflow/core';
 import type pg from 'pg';
+import type { ApiKeyCache } from './apiKeyCache.js';
 import { forbidden, unauthorized } from './errors.js';
-import { findApiKeyByPrefix, findSession, touchApiKey } from './repos/accounts.js';
+import {
+  findApiKeyByPrefix,
+  findSession,
+  touchApiKey,
+  type ApiKeyAuthRow,
+} from './repos/accounts.js';
 import type { PasswordHasher } from './security/passwords.js';
 import { can, type Permission, type Role } from './security/rbac.js';
 import { parseApiKey, secretMatches, sha256 } from './security/tokens.js';
@@ -16,6 +23,10 @@ export interface Ctx {
   cookieSecure: boolean;
   /** AES-256 key for endpoint signing secrets at rest. */
   encryptionKey: Buffer;
+  /** Validates endpoint URLs (SSRF policy, DNS resolution). */
+  urlGuard: SsrfGuard;
+  /** Optional Redis cache in front of the API key lookup; without it every lookup goes to Postgres. */
+  keyCache?: ApiKeyCache;
 }
 
 export type Principal =
@@ -29,19 +40,30 @@ declare module 'fastify' {
   }
 }
 
+/** Cache first; Postgres is the source of truth. A revoked key is never served from the cache (see ApiKeyCache). */
+async function lookupApiKey(ctx: Ctx, prefix: string): Promise<ApiKeyAuthRow | undefined> {
+  const cached = await ctx.keyCache?.get(prefix);
+  if (cached === 'revoked') return undefined;
+  if (cached) return { ...cached, revoked_at: null };
+  const row = await findApiKeyByPrefix(ctx.pool, prefix);
+  if (row && !row.revoked_at) await ctx.keyCache?.set(prefix, row);
+  return row;
+}
+
 async function authenticate(ctx: Ctx, req: FastifyRequest): Promise<Principal> {
   const header = req.headers.authorization;
   if (header !== undefined) {
     const [scheme, token] = header.split(' ');
     const parsed = scheme?.toLowerCase() === 'bearer' && token ? parseApiKey(token) : null;
     if (!parsed) throw unauthorized('Malformed API key');
-    const row = await findApiKeyByPrefix(ctx.pool, parsed.prefix);
+    const row = await lookupApiKey(ctx, parsed.prefix);
     // Constant-time compare of digests; a missing key still hashes so both paths cost the same.
     const ok = row
       ? secretMatches(parsed.secret, row.key_hash)
       : secretMatches(parsed.secret, sha256('x'));
     if (!row || !ok || row.revoked_at) throw unauthorized('Invalid API key');
-    await touchApiKey(ctx.pool, row.id);
+    if (!ctx.keyCache || (await ctx.keyCache.shouldTouch(row.id)))
+      await touchApiKey(ctx.pool, row.id);
     return { kind: 'api_key', orgId: row.org_id, role: 'admin', keyId: row.id, actorId: row.id };
   }
 

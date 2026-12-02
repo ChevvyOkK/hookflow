@@ -1,9 +1,13 @@
 import { randomUUID } from 'node:crypto';
+import { createSsrfGuard, type SsrfGuard } from '@hookflow/core';
 import { pino } from 'pino';
 import pg from 'pg';
+import type { ApiKeyCache } from '../apps/api/src/apiKeyCache.js';
 import { buildApp } from '../apps/api/src/app.js';
+import type { RateLimitOptions } from '../apps/api/src/rateLimitHook.js';
 import { createPasswordHasher } from '../apps/api/src/security/passwords.js';
 
+export const redisUrl = process.env.REDIS_URL ?? '';
 export const databaseUrl = process.env.DATABASE_URL ?? '';
 export const rabbitUrl = process.env.RABBITMQ_URL ?? '';
 
@@ -18,8 +22,21 @@ export interface TestEnv {
   close(): Promise<void>;
 }
 
+export interface StartOptions {
+  urlGuard?: SsrfGuard;
+  keyCache?: ApiKeyCache;
+  rateLimit?: RateLimitOptions;
+}
+
+/**
+ * Name resolution without a network: every host name resolves to a fixed public address, so tests do not depend on
+ * DNS and the SSRF check still sees a realistic answer.
+ */
+export const stubGuard = (allowInsecure = true): SsrfGuard =>
+  createSsrfGuard({ allowInsecure }, async () => [{ address: '93.184.216.34', family: 4 }]);
+
 /** The real API on a real Postgres pool, driven through fastify's inject (no network port). */
-export async function startApi(): Promise<TestEnv> {
+export async function startApi(options: StartOptions = {}): Promise<TestEnv> {
   const pool = new pg.Pool({ connectionString: databaseUrl, max: 20 });
   const encryptionKey = Buffer.alloc(32, 7);
   const app = buildApp({
@@ -37,7 +54,10 @@ export async function startApi(): Promise<TestEnv> {
       sessionTtlMs: 3_600_000,
       cookieSecure: false,
       encryptionKey,
+      urlGuard: options.urlGuard ?? stubGuard(),
+      keyCache: options.keyCache,
     },
+    rateLimit: options.rateLimit,
   });
   await app.ready();
   return {

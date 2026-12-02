@@ -1,10 +1,10 @@
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
-import { encryptSecret, generateSigningSecret } from '@hookflow/core';
+import { SsrfError, encryptSecret, generateSigningSecret } from '@hookflow/core';
 import { guard, principalOf, type Ctx } from '../auth.js';
 import { withTx } from '../db.js';
-import { notFound } from '../errors.js';
+import { notFound, unprocessable } from '../errors.js';
 import { decodeCursor, encodeCursor, pageQuery, toPage } from '../pagination.js';
 import { recordAudit } from '../repos/audit.js';
 import {
@@ -23,7 +23,9 @@ const security: Array<Record<string, string[]>> = [{ cookieAuth: [] }, { bearerA
 const endpointUrl = z
   .url({ protocol: /^https?$/ })
   .max(2048)
-  .describe('Where deliveries are POSTed. SSRF protection for this URL arrives in M6');
+  .describe(
+    'Where deliveries are POSTed. https only in production; private and metadata addresses are refused',
+  );
 const eventFilter = z
   .array(z.string().regex(/^[a-z0-9_.-]{1,128}$/))
   .max(100)
@@ -55,6 +57,16 @@ const toDto = (e: EndpointRow): z.infer<typeof endpointDto> => ({
 
 export function endpointRoutes(app: FastifyInstance, ctx: Ctx): void {
   const r = app.withTypeProvider<ZodTypeProvider>();
+
+  /** SSRF policy at write time; the worker checks again before every delivery. */
+  async function assertSafeUrl(url: string): Promise<void> {
+    try {
+      await ctx.urlGuard.validateUrl(url);
+    } catch (err) {
+      if (err instanceof SsrfError) throw unprocessable('unsafe-endpoint-url', err.message);
+      throw err;
+    }
+  }
   const params = z.object({ app: appRef, endpoint: z.uuid() });
 
   r.post(
@@ -76,6 +88,7 @@ export function endpointRoutes(app: FastifyInstance, ctx: Ctx): void {
     async (req, reply) => {
       const p = principalOf(req);
       const application = await requireApp(ctx, p.orgId, req.params.app);
+      await assertSafeUrl(req.body.url);
       const secret = generateSigningSecret();
       const row = await withTx(ctx.pool, async (tx) => {
         const created = await createEndpoint(tx, p.orgId, application.id, {
@@ -156,6 +169,7 @@ export function endpointRoutes(app: FastifyInstance, ctx: Ctx): void {
     async (req) => {
       const p = principalOf(req);
       const application = await requireApp(ctx, p.orgId, req.params.app);
+      if (req.body.url !== undefined) await assertSafeUrl(req.body.url);
       return withTx(ctx.pool, async (tx) => {
         const row = await updateEndpoint(tx, p.orgId, application.id, req.params.endpoint, {
           url: req.body.url,

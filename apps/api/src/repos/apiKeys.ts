@@ -31,11 +31,12 @@ export async function listApiKeys(db: Db, orgId: string): Promise<ApiKeyRow[]> {
   return rows;
 }
 
-/** Returns false when the key does not exist in this organization. Revoking twice is fine. */
-export async function revokeApiKey(db: Db, orgId: string, id: string): Promise<boolean> {
-  const { rowCount } = await db.query(
-    'UPDATE api_keys SET revoked_at = COALESCE(revoked_at, now()) WHERE org_id = $1 AND id = $2',
+/** Returns the key prefix, or undefined when the key does not exist in this organization. Revoking twice is fine. */
+export async function revokeApiKey(db: Db, orgId: string, id: string): Promise<string | undefined> {
+  const { rows } = await db.query<{ prefix: string }>(
+    `UPDATE api_keys SET revoked_at = COALESCE(revoked_at, now())
+      WHERE org_id = $1 AND id = $2 RETURNING prefix`,
     [orgId, id],
   );
-  return rowCount === 1;
+  return rows[0]?.prefix;
 }

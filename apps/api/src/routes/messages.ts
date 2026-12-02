@@ -60,6 +60,8 @@ export function messageRoutes(app: FastifyInstance, ctx: Ctx): void {
     '/v1/apps/:app/messages',
     {
       preHandler: guard(ctx, 'write'),
+      // The payload limit is 256 KiB; the body is the payload plus a small envelope. Refused before it is parsed.
+      bodyLimit: MAX_PAYLOAD_BYTES + 8 * 1024,
       schema: {
         tags: ['messages'],
         security,

@@ -61,6 +61,11 @@ jobs:
       - run: npm ci
       - run: npm run build
 
+      - name: OpenAPI document in docs/openapi.json is up to date
+        run: |
+          npm run openapi
+          git diff --exit-code docs/openapi.json
+
       - name: Migrations up, down, up again
         run: |
           npm run migrate:up

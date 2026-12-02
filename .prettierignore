@@ -3,3 +3,5 @@ dist
 .next
 package-lock.json
 *.sql
+docs/openapi.json
+docs/benchmark/results.json

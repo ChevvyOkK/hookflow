@@ -21,7 +21,8 @@
     "migrate:up": "npm run migrate:up -w @hookflow/db",
     "migrate:down": "npm run migrate:down -w @hookflow/db",
     "test:e2e": "playwright test",
-    "bench": "tsx bench/run.ts"
+    "bench": "tsx bench/run.ts",
+    "openapi": "tsx scripts/export-openapi.mts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

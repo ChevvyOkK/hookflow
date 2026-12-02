@@ -11,6 +11,7 @@ import type { Ctx } from './auth.js';
 import { registerProblemHandlers } from './errors.js';
 import type { Checks } from './health.js';
 import { runHealthChecks } from './health.js';
+import { registerRateLimits, type RateLimitOptions } from './rateLimitHook.js';
 import { apiKeyRoutes } from './routes/apiKeys.js';
 import { authRoutes } from './routes/auth.js';
 import { appRoutes } from './routes/apps.js';
@@ -26,13 +27,29 @@ export interface AppOptions {
   checks: Checks;
   healthTimeoutMs: number;
   ctx: Ctx;
+  /** Per-IP, per-API-key and login rate limits; omitted means unlimited (tests, local use without Redis). */
+  rateLimit?: RateLimitOptions;
+  /** Take the client address from X-Forwarded-For. Only behind a proxy that sets it (see docs/security.md). */
+  trustProxy?: boolean;
 }
 
-export function buildApp({ logger, checks, healthTimeoutMs, ctx }: AppOptions) {
-  const app = Fastify({ loggerInstance: logger as FastifyBaseLogger, bodyLimit: 512 * 1024 });
+export function buildApp({
+  logger,
+  checks,
+  healthTimeoutMs,
+  ctx,
+  rateLimit,
+  trustProxy = false,
+}: AppOptions) {
+  const app = Fastify({
+    loggerInstance: logger as FastifyBaseLogger,
+    bodyLimit: 512 * 1024,
+    trustProxy,
+  });
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
   registerProblemHandlers(app);
+  if (rateLimit) registerRateLimits(app, rateLimit);
 
   void app.register(cookie);
   void app.register(swagger, {

@@ -6,6 +6,7 @@ import type { Checks } from './health.js';
 
 export interface Dependencies {
   pool: pg.Pool;
+  redis: Redis;
   checks: Checks;
   close(): Promise<void>;
 }
@@ -23,6 +24,7 @@ export function createDependencies(config: Config): Dependencies {
 
   return {
     pool,
+    redis,
     checks: {
       postgres: async () => {
         await pool.query('SELECT 1');

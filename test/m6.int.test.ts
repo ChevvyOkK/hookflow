@@ -277,7 +277,8 @@ describe('API key cache', () => {
     expect((await hit()).status).toBe(200);
     const cached = await redis.get(`apikey:${key.prefix}`);
     expect(cached).not.toBeNull();
-    expect(cached).not.toContain(key.key.split('_')[2] as string);
+    // The secret part follows the prefix; it may itself contain '_', so do not split on it.
+    expect(cached).not.toContain(key.key.slice(key.prefix.length + 1));
     expect(await redis.ttl(`apikey:${key.prefix}`)).toBeGreaterThan(0);
 
     // Proof that Postgres is not consulted: revoking behind the cache's back is not noticed until the TTL ends.

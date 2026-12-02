@@ -172,6 +172,82 @@ jobs:
         if: failure()
         run: tail -n 60 api.log worker.log dashboard.log || true
 
+  bench:
+    name: Load measurement
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgres://hookflow:hookflow@localhost:5432/hookflow
+      REDIS_URL: redis://localhost:6379
+      RABBITMQ_URL: amqp://hookflow:hookflow@localhost:5672
+      ENCRYPTION_KEY: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: hookflow
+          POSTGRES_PASSWORD: hookflow
+          POSTGRES_DB: hookflow
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U hookflow" --health-interval 3s --health-timeout 3s --health-retries 20
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 3s --health-timeout 3s --health-retries 20
+      rabbitmq:
+        image: rabbitmq:3.13-management
+        env:
+          RABBITMQ_DEFAULT_USER: hookflow
+          RABBITMQ_DEFAULT_PASS: hookflow
+        ports: ['5672:5672', '15672:15672']
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping" --health-interval 5s --health-timeout 10s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run migrate:up
+      - name: Start api and worker
+        env:
+          # Limits are lifted for the measurement; defaults would (correctly) answer 429 at this rate.
+          RATE_LIMIT_IP_RPS: '100000'
+          RATE_LIMIT_IP_BURST: '100000'
+          RATE_LIMIT_KEY_RPS: '100000'
+          RATE_LIMIT_KEY_BURST: '100000'
+          DELIVERY_CONCURRENCY: '50'
+        run: |
+          node apps/api/dist/main.js > api.log 2>&1 &
+          node apps/worker/dist/main.js > worker.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:3000/healthz > /dev/null && grep -q 'worker ready' worker.log && exit 0
+            sleep 1
+          done
+          tail -n 30 api.log worker.log
+          exit 1
+      - name: Measure
+        env:
+          BENCH_RATE: '1000'
+          BENCH_DURATION_S: '20'
+          BENCH_NOTES: 'GitHub-hosted ubuntu-latest runner; DELIVERY_CONCURRENCY=50; API and IP rate limits lifted; one API process, one worker process, one endpoint per message'
+        run: |
+          npm run bench
+          { echo '### Load measurement'; echo '```json'; cat bench/results.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-results
+          path: bench/results.json
+          if-no-files-found: ignore
+      - name: Show logs on failure
+        if: failure()
+        run: tail -n 60 api.log worker.log || true
+
   compose:
     name: docker compose up
     runs-on: ubuntu-latest

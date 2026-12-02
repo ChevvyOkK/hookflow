@@ -20,7 +20,8 @@
     "test:integration": "vitest run -c vitest.integration.config.mts",
     "migrate:up": "npm run migrate:up -w @hookflow/db",
     "migrate:down": "npm run migrate:down -w @hookflow/db",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "bench": "tsx bench/run.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

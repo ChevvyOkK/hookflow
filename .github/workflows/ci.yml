@@ -222,17 +222,26 @@ jobs:
           DELIVERY_CONCURRENCY: '50'
         run: |
           node apps/api/dist/main.js > api.log 2>&1 &
+          echo $! > api.pid
           node apps/worker/dist/main.js > worker.log 2>&1 &
+          echo $! > worker.pid
           for i in $(seq 1 60); do
             curl -fsS http://127.0.0.1:3000/healthz > /dev/null && grep -q 'worker ready' worker.log && exit 0
             sleep 1
           done
           tail -n 30 api.log worker.log
           exit 1
+      - name: Sample CPU of api, worker and the service containers
+        run: |
+          nohup bash -c 'while true; do
+            date +%T
+            top -b -n 2 -d 1 -p "$(cat api.pid),$(cat worker.pid)" | tail -n 3 | cut -c1-90
+            docker stats --no-stream --format "{{.Name}} cpu={{.CPUPerc}} mem={{.MemUsage}}" | cut -c1-80
+          done' > cpu.log 2>&1 &
       - name: Measure
         env:
-          BENCH_RATE: '1000'
-          BENCH_DURATION_S: '20'
+          BENCH_RATES: '100,250,500,1000'
+          BENCH_DURATION_S: '15'
           BENCH_NOTES: 'GitHub-hosted ubuntu-latest runner; DELIVERY_CONCURRENCY=50; API and IP rate limits lifted; one API process, one worker process, one endpoint per message'
         run: |
           npm run bench
@@ -242,7 +251,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: bench-results
-          path: bench/results.json
+          path: |
+            bench/results.json
+            cpu.log
           if-no-files-found: ignore
       - name: Show logs on failure
         if: failure()

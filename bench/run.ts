@@ -2,8 +2,8 @@
  * Load measurement: ingestion rate and "accepted -> delivered" latency against a running stack
  * (api, worker, Postgres, RabbitMQ, Redis). Everything it prints is measured in this run.
  *
- *   BENCH_RATE         target messages per second, open loop (default 1000)
- *   BENCH_DURATION_S   seconds of sending (default 20)
+ *   BENCH_RATES        comma separated target rates in messages per second, one open-loop stage each (default 100,250,500,1000)
+ *   BENCH_DURATION_S   seconds of sending per stage (default 15)
  *   BENCH_NOTES        free text echoed into the result (e.g. worker concurrency, runner label)
  *   API_URL            default http://127.0.0.1:3000
  *
@@ -14,11 +14,12 @@ import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
+import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 
 const API = new URL(process.env.API_URL ?? 'http://127.0.0.1:3000');
-const RATE = Number(process.env.BENCH_RATE ?? 1000);
-const DURATION_S = Number(process.env.BENCH_DURATION_S ?? 20);
+const RATES = (process.env.BENCH_RATES ?? '100,250,500,1000').split(',').map(Number);
+const DURATION_S = Number(process.env.BENCH_DURATION_S ?? 15);
 const DRAIN_TIMEOUT_S = Number(process.env.BENCH_DRAIN_TIMEOUT_S ?? 90);
 const MAX_INFLIGHT = 2000;
 const OUT = process.env.BENCH_OUT ?? 'bench/results.json';
@@ -166,73 +167,111 @@ async function main(): Promise<void> {
   }
   arrivals.clear();
 
-  // Measured run: open loop at RATE per second for DURATION_S.
   interface Sent {
     id: string;
     started: number;
     accepted: number;
   }
-  const accepted: Sent[] = [];
-  const failures: Record<string, number> = {};
-  let issued = 0;
-  let inflight = 0;
-  let skippedForBackpressure = 0;
-  const runStart = performance.now();
-  const total = RATE * DURATION_S;
 
-  const fire = (n: number): void => {
-    const started = performance.now();
-    inflight += 1;
-    send(n)
-      .then(
-        (r) => {
-          const now = performance.now();
-          if (r.status === 201) {
-            accepted.push({
-              id: (JSON.parse(r.body) as { id: string }).id,
-              started,
-              accepted: now,
-            });
-          } else {
-            failures[`HTTP ${r.status}`] = (failures[`HTTP ${r.status}`] ?? 0) + 1;
-          }
-        },
-        (err: unknown) => {
-          const k = err instanceof Error ? err.message.slice(0, 60) : 'error';
-          failures[k] = (failures[k] ?? 0) + 1;
-        },
-      )
-      .finally(() => {
-        inflight -= 1;
-      });
-  };
+  /** One stage: open loop at `rate` messages per second for DURATION_S, then wait for every accepted message. */
+  async function runStage(rate: number) {
+    arrivals.clear();
+    const accepted: Sent[] = [];
+    const failures: Record<string, number> = {};
+    let issued = 0;
+    let inflight = 0;
+    let skippedForBackpressure = 0;
+    const runStart = performance.now();
+    const total = rate * DURATION_S;
 
-  while (issued < total) {
-    const due = Math.min(total, Math.floor(((performance.now() - runStart) / 1000) * RATE));
-    while (issued < due) {
-      if (inflight >= MAX_INFLIGHT) {
-        // The server cannot keep up: count the message as not sent instead of queueing without bound.
-        skippedForBackpressure += 1;
-        issued += 1;
-        continue;
+    const fire = (n: number): void => {
+      const started = performance.now();
+      inflight += 1;
+      send(n)
+        .then(
+          (r) => {
+            const now = performance.now();
+            if (r.status === 201) {
+              accepted.push({
+                id: (JSON.parse(r.body) as { id: string }).id,
+                started,
+                accepted: now,
+              });
+            } else {
+              failures[`HTTP ${r.status}`] = (failures[`HTTP ${r.status}`] ?? 0) + 1;
+            }
+          },
+          (err: unknown) => {
+            const k = err instanceof Error ? err.message.slice(0, 60) : 'error';
+            failures[k] = (failures[k] ?? 0) + 1;
+          },
+        )
+        .finally(() => {
+          inflight -= 1;
+        });
+    };
+
+    while (issued < total) {
+      const due = Math.min(total, Math.floor(((performance.now() - runStart) / 1000) * rate));
+      while (issued < due) {
+        if (inflight >= MAX_INFLIGHT) {
+          // The server cannot keep up: count the message as not sent instead of queueing without bound.
+          skippedForBackpressure += 1;
+          issued += 1;
+          continue;
+        }
+        fire(issued++);
       }
-      fire(issued++);
+      await sleep(2);
     }
-    await sleep(2);
-  }
-  while (inflight > 0) await sleep(5);
-  const sendWindowS = (performance.now() - runStart) / 1000;
+    while (inflight > 0) await sleep(5);
+    const sendWindowS = (performance.now() - runStart) / 1000;
 
-  // Wait until everything accepted has been delivered (or the drain timeout passes).
-  const drainStart = performance.now();
-  while (performance.now() - drainStart < DRAIN_TIMEOUT_S * 1000) {
-    if (accepted.every((m) => arrivals.has(m.id))) break;
-    await sleep(100);
+    const drainStart = performance.now();
+    while (performance.now() - drainStart < DRAIN_TIMEOUT_S * 1000) {
+      if (accepted.every((m) => arrivals.has(m.id))) break;
+      await sleep(100);
+    }
+    const lastArrival = Math.max(0, ...[...arrivals.values()].flat());
+    const delivered = accepted.filter((m) => arrivals.has(m.id));
+    const first = (id: string): number => (arrivals.get(id) as number[])[0] as number;
+
+    return {
+      targetRatePerSecond: rate,
+      ingestion: {
+        targetMessages: total,
+        accepted: accepted.length,
+        rejectedOrFailed: failures,
+        notSentBecauseOfBackpressure: skippedForBackpressure,
+        sendWindowSeconds: round(sendWindowS, 2),
+        acceptedPerSecond: round(accepted.length / sendWindowS, 1),
+        apiResponseMs: summary(accepted.map((m) => m.accepted - m.started)),
+      },
+      delivery: {
+        delivered: delivered.length,
+        missing: accepted.length - delivered.length,
+        duplicateDeliveries: [...arrivals.values()].filter((l) => l.length > 1).length,
+        deliveredPerSecond: round(
+          delivered.length / ((lastArrival - runStart) / 1000 || Number.POSITIVE_INFINITY),
+          1,
+        ),
+        secondsFromFirstSendToLastArrival: round((lastArrival - runStart) / 1000, 2),
+        // accepted = the moment the 201 reached the load generator; started = just before the request was written.
+        acceptedToDeliveredMs: summary(delivered.map((m) => first(m.id) - m.accepted)),
+        requestStartToDeliveredMs: summary(delivered.map((m) => first(m.id) - m.started)),
+      },
+    };
   }
-  const lastArrival = Math.max(0, ...[...arrivals.values()].flat());
-  const delivered = accepted.filter((m) => arrivals.has(m.id));
-  const missing = accepted.length - delivered.length;
-  const duplicates = [...arrivals.values()].filter((l) => l.length > 1).length;
+
+  const stages = [];
+  for (const rate of RATES) {
+    const stage = await runStage(rate);
+    stages.push(stage);
+    console.error(
+      `stage ${rate}/s: accepted ${stage.ingestion.acceptedPerSecond}/s, delivered ${stage.delivery.delivered}/${stage.ingestion.accepted}, ` +
+        `accepted->delivered p50/p95/p99 = ${stage.delivery.acceptedToDeliveredMs.p50}/${stage.delivery.acceptedToDeliveredMs.p95}/${stage.delivery.acceptedToDeliveredMs.p99} ms`,
+    );
+  }
 
   const result = {
     measuredAt: new Date().toISOString(),
@@ -245,47 +284,23 @@ async function main(): Promise<void> {
       note: 'api, worker, receiver, load generator, Postgres, RabbitMQ and Redis all share this machine',
     },
     config: {
-      targetRatePerSecond: RATE,
-      sendSeconds: DURATION_S,
+      ratesPerSecond: RATES,
+      sendSecondsPerStage: DURATION_S,
       endpointsPerMessage: 1,
       payloadBytesApprox: 230,
       notes: process.env.BENCH_NOTES ?? '',
     },
-    ingestion: {
-      targetMessages: total,
-      accepted: accepted.length,
-      rejectedOrFailed: failures,
-      notSentBecauseOfBackpressure: skippedForBackpressure,
-      sendWindowSeconds: round(sendWindowS, 2),
-      acceptedPerSecond: round(accepted.length / sendWindowS, 1),
-      apiResponseMs: summary(accepted.map((m) => m.accepted - m.started)),
-    },
-    delivery: {
-      delivered: delivered.length,
-      missing,
-      duplicateDeliveries: duplicates,
-      deliveredPerSecond: round(
-        delivered.length / ((lastArrival - runStart) / 1000 || Number.POSITIVE_INFINITY),
-        1,
-      ),
-      secondsFromFirstSendToLastArrival: round((lastArrival - runStart) / 1000, 2),
-      // accepted = the moment the 201 reached the load generator; started = just before the request was written.
-      acceptedToDeliveredMs: summary(
-        delivered.map((m) => (arrivals.get(m.id) as number[])[0]! - m.accepted),
-      ),
-      requestStartToDeliveredMs: summary(
-        delivered.map((m) => (arrivals.get(m.id) as number[])[0]! - m.started),
-      ),
-    },
+    stages,
   };
 
-  fs.mkdirSync(OUT.replace(/[/\\][^/\\]*$/, '') || '.', { recursive: true });
+  fs.mkdirSync(path.dirname(OUT), { recursive: true });
   fs.writeFileSync(OUT, `${JSON.stringify(result, null, 2)}\n`);
   console.log(JSON.stringify(result, null, 2));
 
   receiver.close();
   agent.destroy();
-  if (missing > 0 || accepted.length === 0) {
+  const missing = stages.reduce((n, st) => n + st.delivery.missing, 0);
+  if (missing > 0 || stages.every((st) => st.ingestion.accepted === 0)) {
     console.error(
       `FAILED: ${missing} accepted messages were not delivered within ${DRAIN_TIMEOUT_S} s`,
     );

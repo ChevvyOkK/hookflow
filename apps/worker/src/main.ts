@@ -1,5 +1,6 @@
 import {
   AmqpPublisher,
+  createSsrfGuard,
   DELIVERY_QUEUE,
   declareTopology,
   parseEncryptionKey,
@@ -11,6 +12,7 @@ import { pino } from 'pino';
 import { loadConfig } from './config.js';
 import { startConsumer } from './consumer.js';
 import { processDelivery } from './delivery.js';
+import { createGuardedFetch } from './guardedFetch.js';
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -35,12 +37,19 @@ async function main(): Promise<void> {
   const stopRelay = new AbortController();
   const relay = runRelay({ pool, publisher, logger }, stopRelay.signal);
 
+  // Outside production http:// and loopback/private targets are allowed so receivers on localhost work.
+  const guard = createSsrfGuard({ allowInsecure: config.NODE_ENV !== 'production' });
+  const guarded = createGuardedFetch(guard);
+  logger.info({ allowInsecureTargets: guard.policy.allowInsecure }, 'ssrf policy');
+
   const deps = {
     pool,
     publisher,
     encryptionKey,
     timeoutMs: config.DELIVERY_TIMEOUT_MS,
     autoDisableThreshold: config.AUTO_DISABLE_THRESHOLD,
+    guard,
+    fetchImpl: guarded.fetch,
   };
   const consumer = await startConsumer(
     channel,
@@ -61,6 +70,7 @@ async function main(): Promise<void> {
       stopRelay.abort();
       await relay;
       await publisher.close();
+      await guarded.close();
       await channel.close();
       await connection.close();
       await pool.end();

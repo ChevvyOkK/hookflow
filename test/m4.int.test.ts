@@ -1,7 +1,7 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { AmqpPublisher, RETRY_DELAYS_MS, relayOnce } from '@hookflow/core';
+import { AmqpPublisher, RETRY_DELAYS_MS, createSsrfGuard, relayOnce } from '@hookflow/core';
 import type { Publisher, PublishOptions } from '@hookflow/core';
 import { SignatureError, verify } from '@hookflow/sdk';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -106,6 +106,7 @@ function deps(publisher: Publisher, overrides: Partial<DeliveryDeps> = {}): Deli
     encryptionKey: env.encryptionKey,
     timeoutMs: 3000,
     autoDisableThreshold: 3,
+    guard: createSsrfGuard({ allowInsecure: true }),
     ...overrides,
   };
 }

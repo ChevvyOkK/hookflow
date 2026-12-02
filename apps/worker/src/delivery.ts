@@ -1,4 +1,4 @@
-import { decryptSecret, nextStep, type Publisher } from '@hookflow/core';
+import { SsrfError, decryptSecret, nextStep, type Publisher, type SsrfGuard } from '@hookflow/core';
 import { signatureHeaders } from '@hookflow/sdk';
 import type pg from 'pg';
 import { postWebhook, type HttpOutcome } from './http.js';
@@ -11,6 +11,8 @@ export interface DeliveryDeps {
   timeoutMs: number;
   /** Consecutive failed messages (within 24 h) after which an endpoint is switched off. */
   autoDisableThreshold: number;
+  /** Re-checks the endpoint URL right before the request; the fetch implementation must connect through guard.lookup. */
+  guard: SsrfGuard;
   fetchImpl?: typeof fetch;
   random?: () => number;
 }
@@ -37,6 +39,38 @@ export type DeliveryResult =
   | { kind: 'dead'; attempt: number };
 
 const FAILURE_WINDOW = "interval '24 hours'";
+
+/** A blocked URL is a failed attempt like any other (retried, then dead-lettered); nothing is sent. */
+async function send(
+  deps: DeliveryDeps,
+  url: string,
+  signed: Record<string, string>,
+  body: string,
+): Promise<HttpOutcome> {
+  try {
+    await deps.guard.validateUrl(url);
+  } catch (err) {
+    if (!(err instanceof SsrfError)) throw err;
+    return {
+      status: null,
+      body: null,
+      error: `blocked by the SSRF policy: ${err.message}`.slice(0, 1000),
+      durationMs: 0,
+      success: false,
+    };
+  }
+  return postWebhook({
+    url,
+    headers: {
+      'content-type': 'application/json',
+      'user-agent': 'HookFlow-Webhooks/1.0',
+      ...signed,
+    },
+    body,
+    timeoutMs: deps.timeoutMs,
+    fetchImpl: deps.fetchImpl,
+  });
+}
 
 /** The envelope receivers get; `id` equals the webhook-id header so a receiver can deduplicate on either. */
 export function buildBody(
@@ -114,17 +148,7 @@ export async function processDelivery(
   const body = buildBody(ctx);
   const signed = signatureHeaders(secret, ctx.message_id, Math.floor(Date.now() / 1000), body);
   const startedAt = new Date();
-  const outcome = await postWebhook({
-    url: ctx.url,
-    headers: {
-      'content-type': 'application/json',
-      'user-agent': 'HookFlow-Webhooks/1.0',
-      ...signed,
-    },
-    body,
-    timeoutMs: deps.timeoutMs,
-    fetchImpl: deps.fetchImpl,
-  });
+  const outcome = await send(deps, ctx.url, signed, body);
 
   const attempt = ctx.attempt_count + 1;
   const step = outcome.success ? undefined : nextStep(attempt, deps.random);

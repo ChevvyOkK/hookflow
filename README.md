@@ -254,6 +254,39 @@ curl -b jar -X POST localhost:3000/v1/apps/acme/messages -H 'content-type: appli
 | `AUTO_DISABLE_THRESHOLD`                       | worker      | `5`                     | подряд проваленных сообщений за 24 ч до отключения endpoint                                   |
 | `API_URL`                                      | dashboard   | `http://localhost:3000` | куда прокси дашборда пересылает `/api/*` (читается в рантайме)                                |
 
+## SDK отправителя
+
+`@hookflow/sdk` доступен в workspace после `npm run build`. Пример для серверного Node.js:
+
+```ts
+import { createHookFlowClient } from '@hookflow/sdk';
+
+const apiKey = process.env.HOOKFLOW_API_KEY;
+if (!apiKey) throw new Error('Set HOOKFLOW_API_KEY');
+const hookflow = createHookFlowClient({ apiUrl: 'http://127.0.0.1:3000', apiKey });
+const result = await hookflow.sendEvent({
+  application: 'shop',
+  eventType: 'invoice.paid',
+  payload: { invoiceId: 'inv-42', amount: 1250 },
+  idempotencyKey: 'invoice.paid:inv-42',
+  signal: AbortSignal.timeout(5000),
+});
+console.log(result);
+```
+
+Создайте приложение и зарегистрируйте тип события перед отправкой. API-ключ берите из серверного
+окружения. При неопределённом результате можно повторить запрос с тем же ключом и тем же событием.
+`replayed` показывает повтор уже принятого события. Ошибки HTTP доступны через `HookFlowApiError`
+с полями `status`, `requestId` и `retryAfter`.
+
+## Связь между запросом и доставкой
+
+API возвращает `x-request-id`. В журнале API запись `event accepted` связывает его с `messageId`.
+Воркер записывает `delivery attempt recorded` с тем же `messageId`, идентификатором доставки,
+номером попытки, HTTP-статусом и длительностью. У получателя `webhook-id` равен `messageId`.
+Для подсчёта ошибок и распределения длительности используйте попытки из PostgreSQL или записи
+воркера. Графики в дашборде читают агрегаты из PostgreSQL.
+
 ## Тесты
 
 Числа из последнего зелёного прогона CI.
@@ -335,7 +368,7 @@ CI (GitHub Actions) состоит из пяти заданий: lint, форм�
 - **Потолок производительности.** На замере выше (4 vCPU, всё на одной машине) без накопления очереди держится ступень 250 сообщений в секунду; на 500 и 1000 принято около 340.9 и 332.3 в секунду, а задержка растёт до секунд. Цель из ТЗ (1000 в секунду) **не достигнута**; причина не установлена профилированием.
 - **Нижняя граница задержки около 100 мс.** Relay опрашивает outbox с паузой 200 мс (`LISTEN/NOTIFY` не используется), поэтому «принято → доставлено» в среднем не бывает быстрее.
 - **Нет политики хранения.** Таблицы `outbox`, `attempts`, `messages` растут без чистки и партиционирования.
-- **Нет метрик и трассировки** (OpenTelemetry вне MVP по ТЗ). Здоровье видно через `/healthz`, логи pino и графики в дашборде.
+- **Наблюдаемость.** Здоровье видно через `/healthz`, история задержек и ошибок доступна в PostgreSQL, pino и дашборде. Для централизованного сбора и распределённых трейсов потребуется внешняя инфраструктура.
 - **Изоляция организаций держится на коде и тестах**, а не на row-level security Postgres.
 - **Один ключ шифрования без версий**: смена `ENCRYPTION_KEY` требует перешифровки секретов.
 - **SSRF проверяет адрес, но не порт**; keep-alive соединения переиспользуются без повторной проверки до 10 с. Воркеру нужна egress-фильтрация на уровне сети (подробности в [docs/security.md](docs/security.md)).

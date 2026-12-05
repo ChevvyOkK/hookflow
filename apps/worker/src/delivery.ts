@@ -5,6 +5,7 @@ import { postWebhook, type HttpOutcome } from './http.js';
 
 export interface DeliveryDeps {
   pool: pg.Pool;
+  logger?: { info(obj: object, msg: string): void };
   /** Used for retry and dead-letter publications; resolves only after the broker confirmed. */
   publisher: Publisher;
   encryptionKey: Buffer;
@@ -154,6 +155,18 @@ export async function processDelivery(
   const step = outcome.success ? undefined : nextStep(attempt, deps.random);
   const followUp = await recordOutcome(deps, ctx, attempt, startedAt, outcome, step);
   if (followUp?.kind === 'stale') return { kind: 'skipped', reason: 'not-pending' };
+
+  deps.logger?.info(
+    {
+      deliveryId,
+      messageId: ctx.message_id,
+      attempt,
+      durationMs: outcome.durationMs,
+      responseStatus: outcome.status,
+      success: outcome.success,
+    },
+    'delivery attempt recorded',
+  );
 
   if (outcome.success) return { kind: 'succeeded', attempt };
   if (followUp?.kind === 'retry') {

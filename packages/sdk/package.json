@@ -2,7 +2,7 @@
   "name": "@hookflow/sdk",
   "private": true,
   "version": "0.1.0",
-  "description": "Sign and verify HookFlow webhooks (Standard Webhooks style)",
+  "description": "Send HookFlow events and sign or verify webhook deliveries",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

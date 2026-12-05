@@ -44,6 +44,7 @@ async function main(): Promise<void> {
 
   const deps = {
     pool,
+    logger,
     publisher,
     encryptionKey,
     timeoutMs: config.DELIVERY_TIMEOUT_MS,

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { decryptSecret, relayOnce, AmqpPublisher } from '@hookflow/core';
+import { createHookFlowClient } from '@hookflow/sdk';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   RecordingPublisher,
@@ -345,15 +346,27 @@ describe('role matrix for resources', () => {
     });
   }
 
-  it('lets an API key (an admin of its org) send messages', async () => {
+  it('sends and replays one event through the SDK over HTTP', async () => {
     const key = await createApiKey(env.app, owner.cookie);
-    const res = await call(env.app, {
-      method: 'POST',
-      url: `/v1/apps/${appRef}/messages`,
-      apiKey: key.key,
-      body: { event_type: 'role.test', payload: { via: 'key' } },
+    const apiUrl = await env.app.listen({ host: '127.0.0.1', port: 0 });
+    const sender = createHookFlowClient({ apiUrl, apiKey: key.key });
+    const input = {
+      application: appRef,
+      eventType: 'role.test',
+      payload: { via: 'sdk' },
+      idempotencyKey: randomUUID(),
+    };
+    const first = await sender.sendEvent(input);
+    const replay = await sender.sendEvent(input);
+    expect(first).toMatchObject({ replayed: false, messageId: expect.any(String) });
+    expect(replay).toMatchObject({
+      messageId: first.messageId,
+      deliveries: first.deliveries,
+      replayed: true,
     });
-    expect(res.status).toBe(201);
+    expect(first.requestId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(replay.requestId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(replay.requestId).not.toBe(first.requestId);
   });
 });
 

@@ -608,13 +608,30 @@ describe.skipIf(!canRunWorker)('worker process against the real broker', () => {
   it('delivers an accepted message end to end, with a verifiable signature', async () => {
     receiver = await startReceiver(respond(200));
     const fx = await fixture(receiver.url, 'E2E Org');
-    await start();
+    const worker = await start();
     const messageId = await fx.send();
     const deliveryId = await deliveryOf(messageId);
     await waitFor(async () => (await deliveryRow(deliveryId)).status === 'succeeded');
     const hit = receiver.hits[0];
     if (!hit) throw new Error('no request received');
     expect(() => verify(fx.secret, hit.headers, hit.body)).not.toThrow();
+    const attemptLog = await waitFor(() =>
+      worker.output
+        .join('')
+        .split('\n')
+        .slice(0, -1)
+        .find((line) => line.includes('delivery attempt recorded') && line.includes(deliveryId)),
+    );
+    expect(JSON.parse(attemptLog)).toMatchObject({
+      messageId,
+      deliveryId,
+      attempt: 1,
+      responseStatus: 200,
+      success: true,
+      durationMs: expect.any(Number),
+    });
+    expect(attemptLog).not.toContain(fx.secret);
+    expect(attemptLog).not.toContain(receiver.url);
     expect(
       await count('SELECT count(*)::text AS n FROM attempts WHERE delivery_id = $1', [deliveryId]),
     ).toBe(1);

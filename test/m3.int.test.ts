@@ -674,53 +674,55 @@ describe('outbox relay', () => {
   });
 
   it.skipIf(!hasBroker)(
-    'broker down: the message is accepted, and published once the broker is back',
+    'broker connection lost after a confirmed publish: the next message stays in the outbox until reconnection',
     async () => {
       await purgeAllQueues();
       await env.pool.query('TRUNCATE outbox CASCADE');
       const proxy = new TcpProxy(amqpTarget());
       await proxy.start();
-      await proxy.stop(); // the broker is "down": nothing listens on this address any more
       const publisher = new AmqpPublisher(amqpUrlVia(proxy.port), 3000);
-
-      const owner = await signup(env.app, 'Outage Org');
-      const application = await createApplication(env.app, owner.cookie);
-      await createEndpointFor(env.app, owner.cookie, application.id);
-      await registerEventType(env.app, owner.cookie, 'outage.test');
-
-      // The API does not need the broker: the event is accepted and durably recorded in the outbox.
-      const accepted = await sendMessage(env.app, owner.cookie, application.id, 'outage.test', {
-        during: 'outage',
-      });
-      expect(accepted.status).toBe(201);
-      expect(accepted.body.deliveries).toBe(1);
-
-      // The relay cannot publish; nothing is lost and nothing is marked published.
-      await expect(relayOnce(env.pool, publisher)).rejects.toThrow();
-      expect(await count('SELECT count(*)::text AS n FROM outbox WHERE published_at IS NULL')).toBe(
-        1,
-      );
-
-      // The broker comes back: the same publisher reconnects and the event goes out.
-      await proxy.start();
       try {
+        const owner = await signup(env.app, 'Outage Org');
+        const application = await createApplication(env.app, owner.cookie);
+        await createEndpointFor(env.app, owner.cookie, application.id);
+        await registerEventType(env.app, owner.cookie, 'outage.test');
+
+        // Establish a real confirming connection before cutting the link.
+        const first = await sendMessage(env.app, owner.cookie, application.id, 'outage.test', {
+          phase: 'before',
+        });
+        expect(first.status).toBe(201);
         expect(await relayOnce(env.pool, publisher)).toBe(1);
+        expect(await drainQueue()).toHaveLength(1);
+        await proxy.stop();
+
+        const accepted = await sendMessage(env.app, owner.cookie, application.id, 'outage.test', {
+          phase: 'outage',
+        });
+        expect(accepted.status).toBe(201);
+        expect(accepted.body.deliveries).toBe(1);
+        await expect(relayOnce(env.pool, publisher)).rejects.toThrow();
+        expect(
+          await count('SELECT count(*)::text AS n FROM outbox WHERE published_at IS NULL'),
+        ).toBe(1);
+
+        await proxy.start();
+        expect(await relayOnce(env.pool, publisher)).toBe(1);
+        expect(
+          await count('SELECT count(*)::text AS n FROM outbox WHERE published_at IS NULL'),
+        ).toBe(0);
+        const { rows } = await env.pool.query<{ id: string }>(
+          'SELECT id FROM deliveries WHERE message_id = $1',
+          [accepted.body.id],
+        );
+        const queued = (await drainQueue()).map(
+          (b) => (JSON.parse(b) as { deliveryId: string }).deliveryId,
+        );
+        expect(queued).toEqual([rows[0]?.id]);
       } finally {
         await publisher.close();
         await proxy.stop();
       }
-      expect(await count('SELECT count(*)::text AS n FROM outbox WHERE published_at IS NULL')).toBe(
-        0,
-      );
-
-      const { rows } = await env.pool.query<{ id: string }>(
-        'SELECT id FROM deliveries WHERE message_id = $1',
-        [accepted.body.id],
-      );
-      const queued = (await drainQueue()).map(
-        (b) => (JSON.parse(b) as { deliveryId: string }).deliveryId,
-      );
-      expect(queued).toEqual([rows[0]?.id]);
     },
   );
 });

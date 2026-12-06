@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import cookie from '@fastify/cookie';
 import swagger from '@fastify/swagger';
 import Fastify, { type FastifyBaseLogger } from 'fastify';
@@ -43,8 +44,14 @@ export function buildApp({
 }: AppOptions) {
   const app = Fastify({
     loggerInstance: logger as FastifyBaseLogger,
+    requestIdHeader: false,
+    genReqId: () => randomUUID(),
     bodyLimit: 512 * 1024,
     trustProxy,
+  });
+  app.addHook('onRequest', (request, reply, done) => {
+    reply.header('x-request-id', request.id);
+    done();
   });
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);

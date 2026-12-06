@@ -10,13 +10,15 @@ const SHOTS = process.env.SCREENSHOT_DIR ?? 'docs/screenshots';
 /** A webhook receiver of a customer that the test can switch between healthy (200) and broken (500). */
 async function startReceiver() {
   let status = 200;
-  let hits = 0;
+  let nextStatus: number | undefined;
+  const hits: { id: string | string[] | undefined; status: number }[] = [];
   const server = http.createServer((req, res) => {
     req.resume();
     req.on('end', () => {
-      hits += 1;
-      res.statusCode = status;
-      res.end(status === 200 ? 'ok' : 'receiver is broken');
+      res.statusCode = nextStatus ?? status;
+      nextStatus = undefined;
+      hits.push({ id: req.headers['webhook-id'], status: res.statusCode });
+      res.end(res.statusCode === 200 ? 'ok' : 'receiver is broken');
     });
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -26,7 +28,10 @@ async function startReceiver() {
     respondWith: (s: number) => {
       status = s;
     },
-    hits: () => hits,
+    failNext: () => {
+      nextStatus = 500;
+    },
+    hits,
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
 }
@@ -80,14 +85,25 @@ test('login, application, endpoint, message, retries and manual retry', async ({
     await expect(page.getByRole('cell', { name: receiver.url })).toBeVisible();
     await shot(page, '03-endpoints');
 
-    // Send a message to the healthy receiver: it shows up as succeeded.
+    // Let the broker schedule a real retry after a single transient failure.
+    receiver.failNext();
     await page.getByRole('tab', { name: 'Messages' }).click();
     await page.getByLabel('Event type (must be registered)').fill('order.created');
     await page.getByRole('button', { name: 'Send message' }).click();
     await expect(
       page.getByRole('row', { name: /order\.created/ }).getByText('succeeded'),
     ).toBeVisible();
-    expect(receiver.hits()).toBe(1);
+    expect(receiver.hits.map((hit) => hit.status)).toEqual([500, 200]);
+    expect(receiver.hits[0]?.id).toBeTruthy();
+    expect(receiver.hits[1]?.id).toBe(receiver.hits[0]?.id);
+    await page
+      .getByRole('row', { name: /order\.created/ })
+      .getByRole('link')
+      .click();
+    await expect(page.getByTestId('attempt-result')).toHaveText(['500', '200']);
+    await shot(page, '07-automatic-retry');
+    await page.getByRole('link', { name: 'Back to application' }).click();
+    await page.getByRole('tab', { name: 'Messages' }).click();
 
     // The status filter narrows the list.
     await page.getByRole('button', { name: 'failed', exact: true }).click();
@@ -96,11 +112,11 @@ test('login, application, endpoint, message, retries and manual retry', async ({
 
     // Break the receiver and send again: attempt 1 fails, the retry follows seconds later.
     receiver.respondWith(500);
+    await page.getByLabel('Event type (must be registered)').fill('order.created');
     await page.getByRole('button', { name: 'Send message' }).click();
-    await page
-      .getByRole('row', { name: /pending|failed/ })
-      .getByRole('link')
-      .click();
+    const unsuccessful = page.getByRole('row', { name: /pending|failed/ }).getByRole('link');
+    await expect(unsuccessful).toBeVisible();
+    await unsuccessful.click();
     await expect(page).toHaveURL(/\/messages\//);
     const messageId = page.url().split('/').pop() as string;
 
@@ -138,7 +154,7 @@ test('login, application, endpoint, message, retries and manual retry', async ({
     await page.getByRole('tab', { name: 'Stats' }).click();
     await expect(page.getByRole('img', { name: 'Success rate per hour' })).toBeVisible();
     await expect(page.getByRole('img', { name: 'Attempt latency per hour' })).toBeVisible();
-    await expect(page.getByTestId('success-rate')).toHaveText('50.0%'); // 2 ok of 4 attempts
+    await expect(page.getByTestId('success-rate')).toHaveText('40.0%'); // 2 ok of 5 attempts
     await shot(page, '06-stats');
   } finally {
     await db.end();

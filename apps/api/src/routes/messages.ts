@@ -130,6 +130,14 @@ export function messageRoutes(app: FastifyInstance, ctx: Ctx): void {
         );
       }
       if (!outcome.created) reply.header('idempotent-replayed', 'true');
+      req.log.info(
+        {
+          messageId: outcome.message.id,
+          deliveries: outcome.deliveries,
+          replayed: !outcome.created,
+        },
+        'event accepted',
+      );
       return reply
         .code(outcome.created ? 201 : 200)
         .send({ ...toDto(outcome.message), deliveries: outcome.deliveries });

@@ -82,8 +82,8 @@ jobs:
             for side in before after; do
               dir="$RUNNER_TEMP/$side"
               psql "$DATABASE_URL" -c "TRUNCATE messages CASCADE"
-              (cd "$dir" && node apps/api/dist/main.js > "$RUNNER_TEMP/api-$side-$i.log" 2>&1 & echo $! > "$RUNNER_TEMP/api.pid")
-              (cd "$dir" && node apps/worker/dist/main.js > "$RUNNER_TEMP/worker-$side-$i.log" 2>&1 & echo $! > "$RUNNER_TEMP/worker.pid")
+              (cd "$dir"; node apps/api/dist/main.js > "$RUNNER_TEMP/api-$side-$i.log" 2>&1 & echo $! > "$RUNNER_TEMP/api.pid")
+              (cd "$dir"; node apps/worker/dist/main.js > "$RUNNER_TEMP/worker-$side-$i.log" 2>&1 & echo $! > "$RUNNER_TEMP/worker.pid")
               for t in $(seq 1 60); do
                 curl -fsS http://127.0.0.1:3000/healthz > /dev/null && grep -q 'worker ready' "$RUNNER_TEMP/worker-$side-$i.log" && break
                 sleep 1
@@ -97,6 +97,7 @@ jobs:
                 for t in $(seq 1 30); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
                 kill -KILL "$pid" 2>/dev/null || true
               done
+              ! pgrep -f 'apps/(api|worker)/dist/main.js' || { echo 'leftover api/worker process'; exit 1; }
             done
           done
           cp "$RUNNER_TEMP/revisions.txt" "$RUNNER_TEMP/out/"

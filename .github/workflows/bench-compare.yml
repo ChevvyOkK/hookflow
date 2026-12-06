@@ -1,0 +1,108 @@
+name: Bench compare
+
+# Before/after measurement on ONE runner: both revisions are built side by side and measured alternately
+# (before, after, before, ...), so the machine is the same and slow-neighbour drift hits both sides.
+on:
+  workflow_dispatch:
+    inputs:
+      before:
+        description: Revision measured as "before"
+        required: true
+      after:
+        description: Revision measured as "after"
+        required: true
+      runs:
+        description: Runs per revision
+        default: '3'
+
+jobs:
+  compare:
+    name: Before/after load measurement
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgres://hookflow:hookflow@localhost:5432/hookflow
+      REDIS_URL: redis://localhost:6379
+      RABBITMQ_URL: amqp://hookflow:hookflow@localhost:5672
+      ENCRYPTION_KEY: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
+      BEFORE: ${{ inputs.before }}
+      AFTER: ${{ inputs.after }}
+      RUNS: ${{ inputs.runs }}
+      RATE_LIMIT_IP_RPS: '100000'
+      RATE_LIMIT_IP_BURST: '100000'
+      RATE_LIMIT_KEY_RPS: '100000'
+      RATE_LIMIT_KEY_BURST: '100000'
+      DELIVERY_CONCURRENCY: '50'
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: hookflow
+          POSTGRES_PASSWORD: hookflow
+          POSTGRES_DB: hookflow
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U hookflow" --health-interval 3s --health-timeout 3s --health-retries 20
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 3s --health-timeout 3s --health-retries 20
+      rabbitmq:
+        image: rabbitmq:3.13-management
+        env:
+          RABBITMQ_DEFAULT_USER: hookflow
+          RABBITMQ_DEFAULT_PASS: hookflow
+        ports: ['5672:5672', '15672:15672']
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping" --health-interval 5s --health-timeout 10s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check out and build both revisions
+        run: |
+          for side in before after; do
+            rev=$([ $side = before ] && echo "$BEFORE" || echo "$AFTER")
+            git worktree add "$RUNNER_TEMP/$side" "$rev"
+            (cd "$RUNNER_TEMP/$side" && git log -1 --format="$side = %H %s" | tee -a "$RUNNER_TEMP/revisions.txt" && npm ci && npm run build)
+          done
+      - name: Migrate (the schema is identical on both sides)
+        working-directory: ${{ runner.temp }}/after
+        run: npm run migrate:up
+      - name: Measure alternately
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          for i in $(seq 1 "$RUNS"); do
+            for side in before after; do
+              dir="$RUNNER_TEMP/$side"
+              psql "$DATABASE_URL" -c "TRUNCATE messages CASCADE"
+              (cd "$dir"; node apps/api/dist/main.js > "$RUNNER_TEMP/api-$side-$i.log" 2>&1 & echo $! > "$RUNNER_TEMP/api.pid")
+              (cd "$dir"; node apps/worker/dist/main.js > "$RUNNER_TEMP/worker-$side-$i.log" 2>&1 & echo $! > "$RUNNER_TEMP/worker.pid")
+              for t in $(seq 1 60); do
+                curl -fsS http://127.0.0.1:3000/healthz > /dev/null && grep -q 'worker ready' "$RUNNER_TEMP/worker-$side-$i.log" && break
+                sleep 1
+              done
+              (cd "$dir" && BENCH_RATES='100,250' BENCH_DURATION_S=15 BENCH_OUT="$RUNNER_TEMP/out/$side-$i.json" \
+                BENCH_NOTES="bench-compare $side run $i of $RUNS; GitHub-hosted ubuntu-latest; DELIVERY_CONCURRENCY=50; limits lifted; one API, one worker, one endpoint per message; before/after alternate on one runner" \
+                npx tsx bench/run.ts > /dev/null)
+              for pidfile in api worker; do
+                pid=$(cat "$RUNNER_TEMP/$pidfile.pid")
+                kill -TERM "$pid" 2>/dev/null || true
+                for t in $(seq 1 30); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+                kill -KILL "$pid" 2>/dev/null || true
+              done
+              ! pgrep -f 'apps/(api|worker)/dist/main.js' || { echo 'leftover api/worker process'; exit 1; }
+            done
+          done
+          cp "$RUNNER_TEMP/revisions.txt" "$RUNNER_TEMP/out/"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-compare
+          path: |
+            ${{ runner.temp }}/out
+            ${{ runner.temp }}/*.log
+          if-no-files-found: error

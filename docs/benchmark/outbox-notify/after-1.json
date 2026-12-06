@@ -1,0 +1,104 @@
+{
+  "measuredAt": "2026-12-06T12:45:13.989Z",
+  "hardware": {
+    "cpuModel": "AMD EPYC 9V74 80-Core Processor",
+    "logicalCpus": 4,
+    "memoryGiB": 15.6,
+    "os": "linux 7.0.0-1020-azure",
+    "node": "v22.23.5",
+    "note": "api, worker, receiver, load generator, Postgres, RabbitMQ and Redis all share this machine"
+  },
+  "config": {
+    "ratesPerSecond": [100, 250],
+    "sendSecondsPerStage": 15,
+    "endpointsPerMessage": 1,
+    "payloadBytesApprox": 230,
+    "notes": "bench-compare after run 1 of 3; GitHub-hosted ubuntu-latest; DELIVERY_CONCURRENCY=50; limits lifted; one API, one worker, one endpoint per message; before/after alternate on one runner"
+  },
+  "stages": [
+    {
+      "targetRatePerSecond": 100,
+      "ingestion": {
+        "targetMessages": 1500,
+        "accepted": 1500,
+        "rejectedOrFailed": {},
+        "notSentBecauseOfBackpressure": 0,
+        "sendWindowSeconds": 15.01,
+        "acceptedPerSecond": 99.9,
+        "apiResponseMs": {
+          "count": 1500,
+          "min": 2.8,
+          "p50": 3.7,
+          "p95": 101.4,
+          "p99": 200.1,
+          "max": 322.8
+        }
+      },
+      "delivery": {
+        "delivered": 1500,
+        "missing": 0,
+        "duplicateDeliveries": 0,
+        "deliveredPerSecond": 100,
+        "secondsFromFirstSendToLastArrival": 15.01,
+        "acceptedToDeliveredMs": {
+          "count": 1500,
+          "min": 1.4,
+          "p50": 2.1,
+          "p95": 110.1,
+          "p99": 271,
+          "max": 299.7
+        },
+        "requestStartToDeliveredMs": {
+          "count": 1500,
+          "min": 4.4,
+          "p50": 5.8,
+          "p95": 209.2,
+          "p99": 357.3,
+          "max": 495.1
+        }
+      }
+    },
+    {
+      "targetRatePerSecond": 250,
+      "ingestion": {
+        "targetMessages": 3750,
+        "accepted": 3750,
+        "rejectedOrFailed": {},
+        "notSentBecauseOfBackpressure": 0,
+        "sendWindowSeconds": 15.01,
+        "acceptedPerSecond": 249.9,
+        "apiResponseMs": {
+          "count": 3750,
+          "min": 2.3,
+          "p50": 5.6,
+          "p95": 129.6,
+          "p99": 206.9,
+          "max": 299.9
+        }
+      },
+      "delivery": {
+        "delivered": 3750,
+        "missing": 0,
+        "duplicateDeliveries": 0,
+        "deliveredPerSecond": 249.9,
+        "secondsFromFirstSendToLastArrival": 15.01,
+        "acceptedToDeliveredMs": {
+          "count": 3750,
+          "min": 0.8,
+          "p50": 6.3,
+          "p95": 163.3,
+          "p99": 237.4,
+          "max": 289.7
+        },
+        "requestStartToDeliveredMs": {
+          "count": 3750,
+          "min": 3.8,
+          "p50": 14.7,
+          "p95": 238.7,
+          "p99": 320.7,
+          "max": 425.3
+        }
+      }
+    }
+  ]
+}

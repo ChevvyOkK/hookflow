@@ -1,3 +1,4 @@
+import { notifyOutbox } from '@hookflow/core';
 import type { Db } from '../db.js';
 import type { DeliveryRow } from './messages.js';
 
@@ -38,6 +39,7 @@ export async function requestRetry(db: Db, orgId: string, id: string): Promise<R
     row.message_id,
     id,
   ]);
+  await notifyOutbox(db);
   return { kind: 'queued', delivery: rows[0] as DeliveryRow };
 }
 

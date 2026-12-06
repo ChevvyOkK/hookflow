@@ -35,7 +35,10 @@ async function main(): Promise<void> {
   const publisher = new AmqpPublisher(config.RABBITMQ_URL);
 
   const stopRelay = new AbortController();
-  const relay = runRelay({ pool, publisher, logger }, stopRelay.signal);
+  const relay = runRelay(
+    { pool, publisher, logger, listen: { connectionString: config.DATABASE_URL } },
+    stopRelay.signal,
+  );
 
   // Outside production http:// and loopback/private targets are allowed so receivers on localhost work.
   const guard = createSsrfGuard({ allowInsecure: config.NODE_ENV !== 'production' });

@@ -1,5 +1,6 @@
 import type pg from 'pg';
 import type { Publisher } from './publisher.js';
+import { WakeSignal, startOutboxListener, type ListenerClient } from './relayWake.js';
 
 export const DELIVERY_ROUTING_KEY = 'delivery';
 
@@ -71,11 +72,18 @@ export interface RelayOptions {
   pool: pg.Pool;
   publisher: Publisher;
   logger: RelayLogger;
-  /** Pause between passes when the outbox is empty. */
+  /**
+   * Pause between passes when the outbox is empty and nobody is listening for notifications
+   * (no `listen` option, or the listener connection is down).
+   */
   idleMs?: number;
+  /** Pause between passes while the listener is connected: only a safety net for missed notifications. */
+  fallbackPollMs?: number;
   /** Pause after a failed pass (broker down). */
   errorBackoffMs?: number;
   batchSize?: number;
+  /** Wake on `NOTIFY` from the intake transaction. Needs its own connection, so the connection string is passed. */
+  listen?: { connectionString: string; createClient?: () => ListenerClient };
 }
 
 const sleep = (ms: number, signal: AbortSignal): Promise<void> =>
@@ -89,20 +97,54 @@ const sleep = (ms: number, signal: AbortSignal): Promise<void> =>
     signal.addEventListener('abort', done);
   });
 
-/** Polls the outbox until the signal aborts. A broker outage only delays publishing; nothing is lost. */
+/**
+ * Publishes the outbox until the signal aborts. With `listen` it wakes the moment a transaction that added outbox
+ * rows commits, and polls every `fallbackPollMs` anyway (missed notifications, listener reconnects, rows left by
+ * a crashed relay). A broker outage only delays publishing; nothing is lost.
+ */
 export async function runRelay(options: RelayOptions, signal: AbortSignal): Promise<void> {
-  const { pool, publisher, logger, idleMs = 200, errorBackoffMs = 1000, batchSize } = options;
-  while (!signal.aborted) {
-    try {
-      const published = await relayOnce(pool, publisher, batchSize);
-      if (published > 0) {
-        logger.info({ published }, 'outbox rows published');
-        continue;
+  const {
+    pool,
+    publisher,
+    logger,
+    idleMs = 200,
+    fallbackPollMs = 1500,
+    errorBackoffMs = 1000,
+    batchSize,
+    listen,
+  } = options;
+  const wake = new WakeSignal();
+  const listener = listen
+    ? startOutboxListener(
+        {
+          connectionString: listen.connectionString,
+          createClient: listen.createClient,
+          logger,
+          onNotify: () => wake.wake(),
+          // Right after (re)connecting: poll once for everything committed while nobody was listening.
+          onConnected: () => wake.wake(),
+        },
+        signal,
+      )
+    : undefined;
+
+  try {
+    while (!signal.aborted) {
+      // Wake-ups from before this pass are covered by it; one arriving during it makes the next wait return at once.
+      wake.clear();
+      try {
+        const published = await relayOnce(pool, publisher, batchSize);
+        if (published > 0) {
+          logger.info({ published }, 'outbox rows published');
+          continue;
+        }
+        await wake.wait(listener?.isConnected() ? fallbackPollMs : idleMs, signal);
+      } catch (err) {
+        logger.error({ err }, 'outbox relay pass failed, will retry');
+        await sleep(errorBackoffMs, signal);
       }
-      await sleep(idleMs, signal);
-    } catch (err) {
-      logger.error({ err }, 'outbox relay pass failed, will retry');
-      await sleep(errorBackoffMs, signal);
     }
+  } finally {
+    await listener?.done;
   }
 }

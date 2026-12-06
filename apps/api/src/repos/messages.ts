@@ -1,3 +1,4 @@
+import { notifyOutbox } from '@hookflow/core';
 import type { Db } from '../db.js';
 
 export interface MessageRow {
@@ -55,7 +56,10 @@ export async function insertMessage(
        SELECT count(*)::text AS n FROM o`,
       [created.id, appId, input.eventType],
     );
-    return { created: true, message: created, deliveries: Number(fan.rows[0]?.n ?? 0) };
+    const deliveries = Number(fan.rows[0]?.n ?? 0);
+    // Delivered to the relay only when this transaction commits, so it never wakes up for rows it cannot see yet.
+    if (deliveries > 0) await notifyOutbox(db);
+    return { created: true, message: created, deliveries };
   }
 
   const existing = await db.query<MessageRow & { same: boolean; deliveries: string }>(

@@ -91,8 +91,12 @@ jobs:
               (cd "$dir" && BENCH_RATES='100,250' BENCH_DURATION_S=15 BENCH_OUT="$RUNNER_TEMP/out/$side-$i.json" \
                 BENCH_NOTES="bench-compare $side run $i of $RUNS; GitHub-hosted ubuntu-latest; DELIVERY_CONCURRENCY=50; limits lifted; one API, one worker, one endpoint per message; before/after alternate on one runner" \
                 npx tsx bench/run.ts > /dev/null)
-              kill -TERM "$(cat "$RUNNER_TEMP/api.pid")" "$(cat "$RUNNER_TEMP/worker.pid")" || true
-              sleep 3
+              for pidfile in api worker; do
+                pid=$(cat "$RUNNER_TEMP/$pidfile.pid")
+                kill -TERM "$pid" 2>/dev/null || true
+                for t in $(seq 1 30); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+                kill -KILL "$pid" 2>/dev/null || true
+              done
             done
           done
           cp "$RUNNER_TEMP/revisions.txt" "$RUNNER_TEMP/out/"

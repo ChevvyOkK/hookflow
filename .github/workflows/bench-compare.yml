@@ -14,9 +14,6 @@ on:
       runs:
         description: Runs per revision
         default: '3'
-  push:
-    branches: [perf/outbox-listen-notify]
-    paths: ['.github/workflows/bench-compare.yml']
 
 jobs:
   compare:
@@ -27,9 +24,9 @@ jobs:
       REDIS_URL: redis://localhost:6379
       RABBITMQ_URL: amqp://hookflow:hookflow@localhost:5672
       ENCRYPTION_KEY: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
-      BEFORE: ${{ inputs.before || 'eddd400' }}
-      AFTER: ${{ inputs.after || github.sha }}
-      RUNS: ${{ inputs.runs || '3' }}
+      BEFORE: ${{ inputs.before }}
+      AFTER: ${{ inputs.after }}
+      RUNS: ${{ inputs.runs }}
       RATE_LIMIT_IP_RPS: '100000'
       RATE_LIMIT_IP_BURST: '100000'
       RATE_LIMIT_KEY_RPS: '100000'
